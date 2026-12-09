@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from collect import dedupe, parse_kind_number_year, parse_list_page  # noqa: E402
+from collect import Reg, dedupe, parse_kind_number_year, parse_list_page  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -41,7 +41,7 @@ class TestParseListPage(unittest.TestCase):
         cls.regs = parse_list_page(doc)
 
     def test_finds_every_result_row(self):
-        self.assertGreaterEqual(len(self.regs), 5)
+        self.assertEqual(len(self.regs), 10)
 
     def test_row_fields_are_populated(self):
         reg = self.regs[0]
@@ -65,6 +65,25 @@ class TestParseListPage(unittest.TestCase):
 
     def test_dedupe_keeps_one_entry_per_bpk_id(self):
         self.assertEqual(len(dedupe(self.regs + self.regs)), len(self.regs))
+
+    def test_category_and_status_are_captured(self):
+        reg = self.regs[0]
+        self.assertTrue(reg.category)
+        self.assertTrue(reg.status_reg)
+
+    def test_dedupe_prefers_the_tema_domain_hint(self):
+        plain = Reg(
+            bpk_id="999", url="u", kind="k", number="1", year="2026", title="t",
+            abstract="", status_text="", category="", status_reg="", domain_hint=None,
+        )
+        hinted = Reg(
+            bpk_id="999", url="u", kind="k", number="1", year="2026", title="t",
+            abstract="", status_text="", category="", status_reg="",
+            domain_hint="core-hr",
+        )
+        for merged in (dedupe([plain, hinted]), dedupe([hinted, plain])):
+            self.assertEqual(len(merged), 1)
+            self.assertEqual(merged[0].domain_hint, "core-hr")
 
 
 if __name__ == "__main__":

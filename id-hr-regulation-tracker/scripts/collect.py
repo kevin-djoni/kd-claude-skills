@@ -40,7 +40,7 @@ class Reg:
     year: str | None
     title: str
     abstract: str
-    status_text: str
+    status_text: str  # relative prose from the list page ("3 bulan yang lalu") - not a date
     category: str
     status_reg: str
     effective_date: str | None = None
@@ -109,6 +109,9 @@ _STATUS_REG_RE = re.compile(
 )
 _MODAL_START = re.compile(r'<div class="modal fade" id="abstrak-(\d+)"')
 _LI_RE = re.compile(r"<li>(.*?)</li>", re.S)
+# shortcut: the number group stops at the first dot, so a composite citation like
+# "168/PMK.05/2015" yields only "168/PMK". Upgrade to a dot-tolerant pattern if
+# BPK starts rendering dot-separated composite numbers on the kind line.
 _KIND_NUM_YEAR = re.compile(
     r"^(?P<kind>[^\n]+?)\s+(?:Nomor|No\.)\s*(?P<number>[0-9]+(?:/[A-Za-z0-9]+)*)"
     r"(?P<rest>.*?)\b(?P<year>(?:19|20)\d{2})\b",
