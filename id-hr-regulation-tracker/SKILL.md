@@ -53,7 +53,7 @@ The payload is written as UTF-8. On Windows, read it with
 through the console, which would otherwise decode it as cp1252.
 
 Read the JSON it prints. Keys: `run_date`, `first_run`, `sources_ok`, `errors`,
-`error_count`,
+`error_count`, `new`, `due_soon`, `stats`.
 `new`, `due_soon`, `stats`.
 
 **If `sources_ok` is false**, read `errors` and state plainly in the digest
@@ -83,7 +83,7 @@ Both lists carry the fields the digest has to print:
 | `abstract` | always | same |
 | `status` | always - `belum_berlaku` / `berlaku` / `unknown` | always |
 | `domain_hint` | always, may be `null` | always, may be `null` |
-| `category`, `status_reg` | always | always |
+| `category`, `status_reg` | always | `null` if the rule has left the results |
 
 `status_reg` is BPK's flag for whether the rule **amends** (`Mengubah`) or
 **revokes** (`Mencabut`) another rule. It is a fact about the instrument, so

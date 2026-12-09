@@ -8,6 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import collect  # noqa: E402
+
 from collect import Reg, dedupe, parse_kind_number_year, parse_list_page  # noqa: E402
 from collect import parse_detail_page, parse_indonesian_date  # noqa: E402
 from collect import load_state, save_state  # noqa: E402
@@ -865,6 +867,28 @@ class TestErrorReportingIsBounded(unittest.TestCase):
 
         self.assertLessEqual(len(payload["errors"]), MAX_ERRORS_REPORTED)
         self.assertEqual(payload["error_count"], len(payload["errors"]))
+        self.assertFalse(payload["sources_ok"])
+
+    def test_the_cap_actually_truncates_a_long_error_list(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return list_doc
+
+        original = collect.MAX_ERRORS_REPORTED
+        collect.MAX_ERRORS_REPORTED = 3
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                state_path = Path(tmp) / "seen.json"
+                buffer = io.StringIO()
+                with contextlib.redirect_stdout(buffer):
+                    main(["--state", str(state_path)], fetch=fake_fetch, detail_fetch=fake_fetch)
+                payload = json.loads(buffer.getvalue())
+        finally:
+            collect.MAX_ERRORS_REPORTED = original
+
+        self.assertEqual(len(payload["errors"]), 3)
+        self.assertGreater(payload["error_count"], 3)
         self.assertFalse(payload["sources_ok"])
 
 
