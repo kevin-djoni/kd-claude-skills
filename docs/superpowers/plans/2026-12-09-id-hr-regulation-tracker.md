@@ -634,9 +634,48 @@ class TestScopeFilter(unittest.TestCase):
     def test_asn_rules_are_out_of_scope(self):
         self.assertFalse(in_scope(_reg("Peraturan Badan Kepegawaian Negara")))
         self.assertFalse(in_scope(_reg("Keputusan Badan Kepegawaian Negara")))
+
+    def test_regional_legislation_category_is_out_of_scope(self):
+        self.assertFalse(in_scope(_reg("Peraturan Perundang-undangan Daerah")))
+
+    def test_central_rule_sharing_a_regional_prefix_is_in_scope(self):
+        self.assertTrue(in_scope(_reg("Peraturan Gubernur Lembaga Ketahanan Nasional")))
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [ ] **Step 2: Capture a regional fixture and add a fixture-backed test**
+
+Regional rules reach the collector through the `tema` queries, so the filter
+needs a real regional page to be tested against.
+
+```bash
+cd "D:/Kevin/Claude Skills/kd-claude-skills/id-hr-regulation-tracker"
+curl -sL -m 60 -A "Mozilla/5.0"   "https://peraturan.bpk.go.id/Search?jenis=19&tahun=2026"   -o scripts/fixtures/bpk_regional_page.html
+wc -c scripts/fixtures/bpk_regional_page.html
+```
+
+Expected: a page with at least one result row. `jenis=19` is "Peraturan Daerah (Perda)".
+
+Then append to `id-hr-regulation-tracker/scripts/test_collect.py`:
+
+```python
+from collect import parse_list_page  # noqa: E402
+
+
+class TestScopeFilterAgainstRealMarkup(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        doc = (FIXTURES / "bpk_regional_page.html").read_text(encoding="utf-8", errors="replace")
+        cls.regs = parse_list_page(doc)
+
+    def test_regional_rows_are_parsed_and_all_out_of_scope(self):
+        self.assertGreaterEqual(len(self.regs), 1)
+        for reg in self.regs:
+            self.assertFalse(in_scope(reg), f"{reg.kind} should be out of scope")
+```
+
+`parse_list_page` is already imported at the top of the test file, so do not add a second import for it - only add `in_scope` if it is not already imported at module level.
+
+- [ ] **Step 3: Run the test to verify it fails**
 
 ```bash
 cd "D:/Kevin/Claude Skills/kd-claude-skills/id-hr-regulation-tracker"
@@ -645,7 +684,7 @@ python scripts/test_collect.py -v
 
 Expected: `ImportError: cannot import name 'in_scope'`.
 
-- [ ] **Step 3: Implement the scope filter**
+- [ ] **Step 4: Implement the scope filter**
 
 Append to `id-hr-regulation-tracker/scripts/collect.py`:
 
@@ -656,7 +695,8 @@ Append to `id-hr-regulation-tracker/scripts/collect.py`:
 
 OUT_OF_SCOPE_PATTERNS = (
     r"Peraturan Daerah",
-    r"Peraturan Gubernur",
+    r"Peraturan Perundang-undangan Daerah",
+    r"Peraturan Gubernur (?!Lembaga)",
     r"Peraturan Bupati",
     r"Peraturan Walikota",
     r"Peraturan Daerah Khusus",
@@ -674,7 +714,7 @@ def in_scope(reg: Reg) -> bool:
     )
 ```
 
-- [ ] **Step 4: Run the test to verify it passes**
+- [ ] **Step 5: Run the test to verify it passes**
 
 ```bash
 cd "D:/Kevin/Claude Skills/kd-claude-skills/id-hr-regulation-tracker"
@@ -683,10 +723,11 @@ python scripts/test_collect.py -v
 
 Expected: all tests report `ok`.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
 cd "D:/Kevin/Claude Skills/kd-claude-skills"
+git add id-hr-regulation-tracker/scripts/fixtures/bpk_regional_page.html
 git commit -m "feat(regulation-tracker): filter to private-sector central rules
 
 Regional instruments and ASN rules do not bind the customer's workforce,
@@ -1144,7 +1185,7 @@ def apply_state(state: dict, results: list[Reg], due_soon: list[dict], today: da
     state["last_run"] = today.isoformat()
 ```
 
-- [ ] **Step 4: Run the test to verify it passes**
+- [ ] **Step 5: Run the test to verify it passes**
 
 ```bash
 cd "D:/Kevin/Claude Skills/kd-claude-skills/id-hr-regulation-tracker"
@@ -1366,7 +1407,7 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
-- [ ] **Step 4: Run the test to verify it passes**
+- [ ] **Step 5: Run the test to verify it passes**
 
 ```bash
 cd "D:/Kevin/Claude Skills/kd-claude-skills/id-hr-regulation-tracker"

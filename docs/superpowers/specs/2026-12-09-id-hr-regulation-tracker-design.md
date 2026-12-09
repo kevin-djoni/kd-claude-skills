@@ -178,7 +178,7 @@ Types, all small dataclasses:
 | 1. Load state | Missing file → empty state; first run reports everything |
 | 2. Fetch | ~12 BPK queries × 2 years, via stdlib `concurrent.futures.ThreadPoolExecutor`, 8 workers → ~10s wall vs ~60s serial |
 | 3. Parse | Rows → `Reg` |
-| 4. Scope filter | Drop regional / ASN / sector-specific — by matching `Reg.kind` against an exclusion list held as a constant in `collect.py` |
+| 4. Scope filter | Drop regional / ASN rules — by matching `Reg.kind` against an exclusion list held as a constant in `collect.py`. Sector-specific rules are **not** filtered here: whether one binds a given customer needs interpretation, so it is a P1 judgement |
 | 5. Diff | `new` = unseen `bpk_id`; `due_soon` = effective date inside a 90/30/7-day window **and that window not yet fired for this item** |
 | 6. Enrich | For `new` items only, fetch Details → absolute `effective_date`, `promulgated_date`, `enacted_date` |
 | 7. Persist | Write `state/seen.json` — **additive only** |
