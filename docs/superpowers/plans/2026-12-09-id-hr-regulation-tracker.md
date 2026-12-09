@@ -483,6 +483,15 @@ class TestParseDetailPage(unittest.TestCase):
         for value in (self.dates.enacted, self.dates.promulgated, self.dates.effective):
             self.assertRegex(value, r"^\d{4}-\d{2}-\d{2}$")
 
+    def test_maps_each_label_to_its_own_date(self):
+        self.assertEqual(self.dates.enacted, "2026-08-24")
+        self.assertEqual(self.dates.promulgated, "2026-08-27")
+        self.assertEqual(self.dates.effective, "2026-08-27")
+
+    def test_rejects_impossible_calendar_dates(self):
+        self.assertIsNone(parse_indonesian_date("45 Agustus 2026"))
+        self.assertIsNone(parse_indonesian_date("31 Februari 2026"))
+
     def test_missing_date_is_none_not_an_exception(self):
         self.assertIsNone(parse_detail_page("<html><body>nothing here</body></html>").effective)
 ```
@@ -498,7 +507,18 @@ Expected: `ImportError: cannot import name 'parse_detail_page'`.
 
 - [ ] **Step 4: Implement the detail parser**
 
-Append to `id-hr-regulation-tracker/scripts/collect.py`:
+First, extend the import block in `id-hr-regulation-tracker/scripts/collect.py` to:
+
+```python
+from __future__ import annotations
+
+import html as html_lib
+import re
+from dataclasses import dataclass
+from datetime import date
+```
+
+Then append the implementation:
 
 ```python
 # --------------------------------------------------------------------------
@@ -531,7 +551,10 @@ def parse_indonesian_date(text: str) -> str | None:
     month = _MONTHS_ID.get(month_name.lower())
     if not month:
         return None
-    return f"{int(year):04d}-{month:02d}-{int(day):02d}"
+    try:
+        return date(int(year), month, int(day)).isoformat()
+    except ValueError:
+        return None
 
 
 def parse_detail_page(doc: str) -> DetailDates:
