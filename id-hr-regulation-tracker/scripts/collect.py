@@ -30,12 +30,16 @@ MAX_WORKERS = 8
 MAX_PAGES_PER_QUERY = 120
 REQUEST_DELAY = 0.05
 MAX_ERRORS_REPORTED = 20
-COUNTDOWN_WINDOWS = (90, 30, 7)
+COUNTDOWN_WINDOWS = (180, 90, 30, 7)
 
 # The reporting window. A regulation is reported when it takes effect between
 # one month before and six months after the run date: recent enough to act
 # on, close enough to plan for. A rule outside the window is remembered but
 # not offered, so it is reported when it enters the window.
+#
+# The countdown ladder reaches 180 days so that it tiles the reporting
+# window: the widest band covers the rules that take effect three to six
+# months out, the far end of the window.
 WINDOW_BACK_MONTHS = 1
 WINDOW_FORWARD_MONTHS = 6
 
@@ -692,7 +696,7 @@ def in_report_window(
 def due_windows(days: int | None, notified: set[str]) -> list[str]:
     """Countdown windows that apply now and have not fired before.
 
-    Ordered widest first (90, 30, 7). The last entry is the most urgent
+    Ordered widest first (180, 90, 30, 7). The last entry is the most urgent
     window and is the one reported.
     """
     if days is None or days < 0:
@@ -752,7 +756,7 @@ def diff(results: list[Reg], state: dict, today: date):
     due_soon: list[dict] = []
     for bpk_id, effective_date in effective.items():
         # A rule that is not in `seen` yet still counts down: it may have been
-        # discovered too late for the 90-day window.
+        # discovered too late for the widest countdown window.
         meta = seen.get(bpk_id, {})
         remaining = days_until(effective_date, today)
         fired = due_windows(remaining, set(meta.get("notified_windows", [])))

@@ -7,6 +7,8 @@ Stdlib only. Uses whichever of Chrome or Edge is installed; there is nothing
 to install and no LaTeX.
 """
 
+from __future__ import annotations
+
 import os
 import re
 import subprocess
@@ -28,12 +30,14 @@ HEADER_LABELS = (
     "SUDAH BERLAKU",
     "NOT YET IN FORCE",
     "ALREADY IN FORCE",
-    "30–90 hari",
-    "30–90 days",
-    "≤30 hari",
-    "≤30 days",
-    "≤7 hari",
-    "≤7 days",
+    "3–6 bulan",
+    "3–6 months",
+    "1–3 bulan",
+    "1–3 months",
+    "≤ 1 bulan",
+    "≤ 1 month",
+    "≤ 1 minggu",
+    "≤ 1 week",
     "Informasi saja",
     "Informational only",
     "Sinyal belum dikonfirmasi",
@@ -43,7 +47,7 @@ HEADER_LABELS = (
 )
 
 HEADER_RE = re.compile(
-    r"^(?P<marker>📋|🔴|🟠|⚠️?|⚪|🔎)\s*(?P<label>%s)\b"
+    r"^(?P<marker>📋|🔴|🟠|🟡|⚠️?|⚪|🔎)\s*(?P<label>%s)\b"
     % "|".join(re.escape(label) for label in HEADER_LABELS)
 )
 
@@ -54,6 +58,7 @@ MARKER_CLASS = {
     "📋": "title",
     "🔴": "action",
     "🟠": "action",
+    "🟡": "action",
     "⚠": "action",
     "⚪": "info",
     "🔎": "signal",

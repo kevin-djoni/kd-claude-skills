@@ -404,16 +404,20 @@ def _make_reg(bpk_id: str, effective: str | None = None) -> Reg:
 
 class TestCountdown(unittest.TestCase):
     def test_far_future_item_has_no_window(self):
-        self.assertEqual(due_windows(120, set()), [])
+        self.assertEqual(due_windows(200, set()), [])
+
+    def test_the_ladder_reaches_the_end_of_the_reporting_window(self):
+        """A rule four months out belongs in the widest band."""
+        self.assertEqual(due_windows(120, set()), ["180"])
 
     def test_ninety_day_window_fires_at_ninety(self):
-        self.assertEqual(due_windows(90, set()), ["90"])
+        self.assertEqual(due_windows(90, set()), ["180", "90"])
 
     def test_twenty_eight_days_fires_the_thirty_day_window(self):
         self.assertEqual(due_windows(28, set())[-1], "30")
 
     def test_already_notified_window_does_not_fire_again(self):
-        self.assertEqual(due_windows(28, {"30"}), ["90"])
+        self.assertEqual(due_windows(28, {"30"}), ["180", "90"])
 
     def test_past_effective_date_never_fires(self):
         self.assertEqual(due_windows(-5, set()), [])

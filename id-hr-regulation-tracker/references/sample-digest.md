@@ -69,13 +69,16 @@ or social security.
    that programme.
    Link: https://peraturan.bpk.go.id/Details/360721/permenaker-no-16-tahun-2026-perubahan-kedua-atas-peraturan-menteri-ketenagakerja
 
-🟠 30–90 days (0)
+🟡 3–6 months (0)
    No entries.
 
-⚠️ ≤30 days (0)
+🟠 1–3 months (0)
    No entries.
 
-🔴 ≤7 days (0)
+⚠️ ≤ 1 month (0)
+   No entries.
+
+🔴 ≤ 1 week (0)
    No entries.
 
 ⚪ Informational only (1)
@@ -131,13 +134,16 @@ presensi, atau jaminan sosial.
    subsidi yang berlaku saat menghitung payroll peserta program tersebut.
    Link: https://peraturan.bpk.go.id/Details/360721/permenaker-no-16-tahun-2026-perubahan-kedua-atas-peraturan-menteri-ketenagakerja
 
-🟠 30–90 hari (0)
+🟡 3–6 bulan (0)
    Tidak ada entri.
 
-⚠️ ≤30 hari (0)
+🟠 1–3 bulan (0)
    Tidak ada entri.
 
-🔴 ≤7 hari (0)
+⚠️ ≤ 1 bulan (0)
+   Tidak ada entri.
+
+🔴 ≤ 1 minggu (0)
    Tidak ada entri.
 
 ⚪ Informasi saja (1)
@@ -159,7 +165,7 @@ Indonesian labour and payroll rules are usually promulgated and take effect on
 the same day, so the pending bands are usually empty. The one in-scope rule in
 this corpus with a future effective date is below, at a run dated 31 Dec 2025:
 
-🔴 ≤7 days (1)
+🔴 ≤ 1 week (1)
    1. Peraturan Menteri Keuangan 109/2025 · "Dana Operasional Badan Penyelenggara Jaminan Sosial Ketenagakerjaan Tahun 2026"
    Effective 1 Jan 2026 (1 day left) · Core HR · INFORMATIONAL
    Summary: Sets the operating fund of the BPJS Ketenagakerjaan social

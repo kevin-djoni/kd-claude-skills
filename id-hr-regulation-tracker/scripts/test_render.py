@@ -84,9 +84,13 @@ class TestDigestToHtml(unittest.TestCase):
         self.assertIn('<span class="link-label">Link: </span>', html)
 
     def test_every_band_gets_its_own_heading(self):
-        """The <=30 day band carries a variation selector on its marker."""
-        html = digest_to_html(DIGEST + "\n⚠️ ≤30 days\n   No entries.\n")
-        self.assertIn('<h2 class="action">⚠️ ≤30 days</h2>', html)
+        """The one-month band carries a variation selector on its marker."""
+        html = digest_to_html(DIGEST + "\n⚠️ ≤ 1 month\n   No entries.\n")
+        self.assertIn('<h2 class="action">⚠️ ≤ 1 month</h2>', html)
+
+    def test_the_widest_band_covers_the_end_of_the_reporting_window(self):
+        html = digest_to_html("🟡 3–6 months (0)\n   No entries.\n")
+        self.assertIn('<h2 class="action">🟡 3–6 months (0)</h2>', html)
 
     def test_a_band_heading_keeps_its_count(self):
         html = digest_to_html("🔴 ALREADY IN FORCE — action required (2)\n   No entries.\n")

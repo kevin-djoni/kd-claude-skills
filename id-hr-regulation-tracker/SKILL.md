@@ -182,21 +182,28 @@ recorded and reported when they enter the window.
    Impact: <what changes in the product>
    Link: <link>
 
-🟠 30–90 days (<count>)
+🟡 3–6 months (<count>)
    1. <jenis> <nomor>/<tahun> · "<judul>"
    Effective <date> (<n> days left) · <domain> · MATERIAL
    Summary: <2-3 lines>
    Impact: <what changes in the product>
    Link: <link>
 
-⚠️ ≤30 days (<count>)
+🟠 1–3 months (<count>)
    1. <jenis> <nomor>/<tahun> · "<judul>"
    Effective <date> (<n> days left) · <domain> · MATERIAL
    Summary: <2-3 lines>
    Impact: <what changes in the product>
    Link: <link>
 
-🔴 ≤7 days (<count>)
+⚠️ ≤ 1 month (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
+   Effective <date> (<n> days left) · <domain> · MATERIAL
+   Summary: <2-3 lines>
+   Impact: <what changes in the product>
+   Link: <link>
+
+🔴 ≤ 1 week (<count>)
    1. <jenis> <nomor>/<tahun> · "<judul>"
    Effective <date> (<n> days left) · <domain> · MATERIAL
    Summary: <2-3 lines>
@@ -233,21 +240,28 @@ tersebut dicatat dan dilaporkan ketika memasuki jendela pelaporan.
    Dampak: <apa yang berubah di produk>
    Link: <link>
 
-🟠 30–90 hari (<count>)
+🟡 3–6 bulan (<count>)
    1. <jenis> <nomor>/<tahun> · "<judul>"
    Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
    Ringkasan: <2-3 baris>
    Dampak: <apa yang berubah di produk>
    Link: <link>
 
-⚠️ ≤30 hari (<count>)
+🟠 1–3 bulan (<count>)
    1. <jenis> <nomor>/<tahun> · "<judul>"
    Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
    Ringkasan: <2-3 baris>
    Dampak: <apa yang berubah di produk>
    Link: <link>
 
-🔴 ≤7 hari (<count>)
+⚠️ ≤ 1 bulan (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
+   Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
+   Ringkasan: <2-3 baris>
+   Dampak: <apa yang berubah di produk>
+   Link: <link>
+
+🔴 ≤ 1 minggu (<count>)
    1. <jenis> <nomor>/<tahun> · "<judul>"
    Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
    Ringkasan: <2-3 baris>
@@ -291,8 +305,8 @@ The informational section has no date line: an informational rule that is
 already in force is still just informational.
 
 Sections in order, in each language: not yet in force, already in force,
-30-90 days, then ≤30 days, then ≤7 days, then informational, then unconfirmed
-signals.
+3–6 months, then 1–3 months, then ≤ 1 month, then ≤ 1 week, then
+informational, then unconfirmed signals.
 
 **A material rule that is already in force is the most urgent case, not the
 least.** It means the product has been running non-compliant since the rule
@@ -303,16 +317,23 @@ number we compute, an eligibility rule we apply, a deadline we must meet, or
 a record we must keep or report - whether or not it is in force yet.
 
 **One rule appears once in the digest.** A rule listed under "not yet in
-force" is not repeated under "30-90 days", even when its countdown window
+force" is not repeated under "3–6 months", even when its countdown window
 has fired. The collector already drops a `due_soon` entry that is also in
 `new`; do not put it back.
 
-`due_soon` entries carry `days_until` and `window`. The three countdown bands
-mirror the collector's windows exactly: `window: "90"` goes in the 30-90 band,
-`window: "30"` in the ≤30 band, `window: "7"` in the ≤7 band. A rule's window
-is the tightest one that has fired, so a rule 8 days out reports
-`window: "30"` and belongs in the ≤30 band, not the 30-90 one. Within a band,
-sort by `days_until` ascending - the nearest deadline first.
+`due_soon` entries carry `days_until` and `window`. The four countdown bands
+mirror the collector's windows exactly: `window: "180"` goes in the 3–6 months
+band, `window: "90"` in the 1–3 months band, `window: "30"` in the ≤ 1 month
+band, `window: "7"` in the ≤ 1 week band. A rule's window is the tightest one
+that has fired, so a rule 8 days out reports `window: "30"` and belongs in
+the ≤ 1 month band, not the 1–3 months one. Within a band, sort by
+`days_until` ascending - the nearest deadline first.
+
+**The countdown ladder tiles the reporting window.** The window runs from one
+month before to six months after the run date, so the widest band reaches 180
+days: the rules that take effect three to six months out are the far end of
+the window, and the bands say so. A rule further out than that is outside the
+window and is not reported at all.
 
 An empty band is stated in one line, never dropped. `references/sample-digest.md`
 shows a full digest with every band populated or explicitly empty.
