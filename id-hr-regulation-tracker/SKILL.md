@@ -44,6 +44,14 @@ list of clients - the scope is fixed by `references/scope.md`.
 ### P0 - Collect
 
 ```bash
+./run.sh                # collect the current and prior year
+./run.sh --years 2026   # collect a specific year
+```
+
+`run.sh` writes the payload to `state/last-run.json` and prints a summary.
+Run the collector directly when you need the payload on stdout:
+
+```bash
 python scripts/collect.py
 ```
 
@@ -54,7 +62,6 @@ through the console, which would otherwise decode it as cp1252.
 
 Read the JSON it prints. Keys: `run_date`, `first_run`, `sources_ok`, `errors`,
 `error_count`, `new`, `due_soon`, `stats`.
-`new`, `due_soon`, `stats`.
 
 **If `sources_ok` is false**, read `errors` and state plainly in the digest
 which source failed and why. Never present "the source was down" as "no new
@@ -142,7 +149,37 @@ is not actionable until verified against an official source.
    Impact: <what changes in the product>
    <link>
 
+🔴 SUDAH BERLAKU — perlu tindakan / ALREADY IN FORCE — action required
+   <jenis> <nomor>/<tahun> · "<judul>"
+   Berlaku sejak <tanggal> · <domain> · MATERIAL
+   In force since <date> · <domain> · MATERIAL
+   Ringkasan: <2-3 baris>
+   Summary: <2-3 lines>
+   Dampak: <apa yang berubah di produk>
+   Impact: <what changes in the product>
+   <link>
+
 🟠 30–90 hari / 30–90 days
+   <jenis> <nomor>/<tahun> · "<judul>"
+   Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
+   Effective <date> (<n> days left) · <domain> · MATERIAL
+   Ringkasan: <2-3 baris>
+   Summary: <2-3 lines>
+   Dampak: <apa yang berubah di produk>
+   Impact: <what changes in the product>
+   <link>
+
+⚠️ ≤30 hari / ≤30 days
+   <jenis> <nomor>/<tahun> · "<judul>"
+   Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
+   Effective <date> (<n> days left) · <domain> · MATERIAL
+   Ringkasan: <2-3 baris>
+   Summary: <2-3 lines>
+   Dampak: <apa yang berubah di produk>
+   Impact: <what changes in the product>
+   <link>
+
+🔴 ≤7 hari / ≤7 days
    <jenis> <nomor>/<tahun> · "<judul>"
    Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
    Effective <date> (<n> days left) · <domain> · MATERIAL
@@ -167,17 +204,30 @@ is not actionable until verified against an official source.
 The informational section has no date line: an informational rule that is
 already in force is still just informational.
 
-Sections in order: not yet in force, then 30-90 days, then informational,
-then unconfirmed signals.
+Sections in order: not yet in force, already in force, 30-90 days, then
+informational, then unconfirmed signals.
+
+**A material rule that is already in force is the most urgent case, not the
+least.** It means the product has been running non-compliant since the rule
+took effect. Put it under "SUDAH BERLAKU — perlu tindakan" with the date it
+took effect, never in the informational section. A rule is material when it
+changes a number we compute, an eligibility rule we apply, a deadline we must
+meet, or a record we must keep or report - whether or not it is in force yet.
 
 **One rule appears once in the digest.** A rule listed under "not yet in
 force" is not repeated under "30-90 days", even when its countdown window
 has fired. The collector already drops a `due_soon` entry that is also in
 `new`; do not put it back.
 
-`due_soon` entries carry `days_until` and `window` - put `window: "90"`
-entries in the 30-90 section, and call out `window: "30"` and `window: "7"`
-entries explicitly as urgent.
+`due_soon` entries carry `days_until` and `window`. The three countdown bands
+mirror the collector's windows exactly: `window: "90"` goes in the 30-90 band,
+`window: "30"` in the ≤30 band, `window: "7"` in the ≤7 band. A rule's window
+is the tightest one that has fired, so a rule 8 days out reports
+`window: "30"` and belongs in the ≤30 band, not the 30-90 one. Within a band,
+sort by `days_until` ascending - the nearest deadline first.
+
+An empty band is stated in one line, never dropped. `references/sample-digest.md`
+shows a full digest with every band populated or explicitly empty.
 
 **If `first_run` is true**, this is the initial backfill: every regulation
 ever published is "new", which is hundreds of items and useless as a digest.
@@ -214,27 +264,46 @@ state the run date and that the sources were reachable.
 
 ## Schedule
 
+**There is no automatic run.** Collection happens when you run `./run.sh`
+yourself, or when you invoke this skill directly. A daily cron was removed
+deliberately: each run costs a full sweep of the BPK database - about 240
+page fetches - and every token spent on a routine check is a token not spent
+on the work.
+
+### Manual run
+
+```bash
+./run.sh                # collect the current and prior year
+./run.sh --years 2026   # collect a specific year
+```
+
+`run.sh` writes the payload to `state/last-run.json` and prints a summary.
+Then invoke this skill to triage it and produce the digest in
+`reports/YYYY-MM-DD.md`.
+
+### Monthly review
+
+The one scheduled job is a monthly review, not a daily sweep. It fires in the
+first week of the month, on a working day, and asks you to look at what
+changed:
+
+```
+CronCreate(cron="3 8 1-7 * 1-5", recurring=true, durable=true,
+            prompt="Review the Indonesian HR regulation digests collected
+                    since the last review and flag anything material.")
+```
+
 **The cron job is not durable in this Claude Code build.** A job created with
 `durable: true` is still reported as `[session-only]` by `CronList`,
 `~/.claude/scheduled_tasks.json` is never written, the job dies when Claude
 Code exits, and a recurring job auto-expires after seven days. The job has
 to be re-created in every session - a reinstall or a move to another machine
-is not what breaks it.
+is not what breaks it. `durable: true` is accepted but not persisted by this
+build; it is left in the call because a future build may honour it. A Claude
+cron only fires while Claude Code is running and idle - it is not a
+background daemon.
 
-Create it with:
-
-```
-CronCreate(cron="7 6 * * *", recurring=true, durable=true,
-            prompt="Run the id-hr-regulation-tracker skill: collect new
-                    Indonesian HR regulations, triage, and notify only on
-                    material items.")
-```
-
-`durable: true` is accepted but not persisted by this build; it is left in
-the call because a future build may honour it. A Claude cron only fires
-while Claude Code is running and idle - it is not a background daemon.
-
-**For a genuinely unattended run**, use Windows Task Scheduler to run
+**For a genuinely unattended collection**, use Windows Task Scheduler to run
 `python scripts/collect.py` on a schedule and write its JSON output to a
 file. That covers collection only - the digest, the materiality verdict and
 the notification still need a Claude session.

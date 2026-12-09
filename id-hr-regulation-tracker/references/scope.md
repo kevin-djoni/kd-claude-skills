@@ -63,6 +63,11 @@ slot. Render the taxonomy tag in the digest:
 to them, so those rules arrive with `domain_hint: null` and are classified
 at P1.
 
+A rule that touches none of the four domains - a customs tariff, a village
+fund rule - renders its domain as `—`. It still needs a materiality verdict,
+and it still belongs in a section; the dash says "no HR domain", not
+"unknown".
+
 ### What makes a rule material
 
 Ask: does this change **a number we compute**, **an eligibility rule we

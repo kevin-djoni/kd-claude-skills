@@ -1,7 +1,7 @@
 # Sources
 
-Three tiers. Tier 1 is parsed by `scripts/collect.py`; tiers 2 and 3 are read
-by Claude during the skill run.
+Four tiers. Tier 1 is parsed by `scripts/collect.py`; tiers 2, 2b and 3 are
+read by Claude during the skill run.
 
 ## Tier 1 - BPK (parsed deterministically)
 
@@ -70,19 +70,67 @@ These announce faster than BPK indexes. Read the listings; do not write a
 parser against them - government sites are redesigned without notice, and a
 parser that silently returns nothing is worse than no parser.
 
+Each portal below was reachable on 2026-12-09; the paths are the listing
+pages, not the home pages, so the reader lands on regulations directly.
+
+### JDIH Kementerian Ketenagakerjaan
+
+`https://jdih.kemnaker.go.id/peraturan`
+
+Covers jam kerja dan lembur, pengupahan, PKWT/PKW, PHK, and cuti. The
+ministry's article feed (`https://jdih.kemnaker.go.id/artikel`) publishes
+interpretation and news ahead of the regulation being indexed.
+
+### JDIH Kementerian Keuangan
+
+`https://jdih.kemenkeu.go.id/peraturan`
+
+Covers PMK and KMK: PPh 21, tarif dan mekanisme pengpotongan, TER, PTKP, DTP.
+
+The portal runs an official WhatsApp channel that announces new regulations
+faster than the site itself:
+
+`https://whatsapp.com/channel/0029Vaix37eLSmbdYZ1Vme1c`
+
+> The domain is `kemenkeu.go.id`, with the "e". `jdih.kemnakeu.go.id` does not
+> resolve.
+
+### DJP - Peraturan Perpajakan
+
+`https://www.pajak.go.id/id/peraturan`
+
+Technical rules: PER DJP, Surat Edaran DJP, Coretax, and bukti potong
+procedures. This is where the operational detail lives that a PMK only points
+at.
+
+### JDIH DJSN and BPJS Ketenagakerjaan
+
 | Portal | URL | Covers |
 |---|---|---|
-| Kemnaker JDIH | `https://jdih.kemnaker.go.id/` | Manpower ministry regulations |
-| DJP / Kemenkeu | `https://www.pajak.go.id/id` | Tax rulings, SE DJP, Perdirjen Pajak |
-| BPJS Ketenagakerjaan | `https://www.bpjsketenagakerjaan.go.id/` | Contribution rates, JHT / JKK / JKM / JP / JKP |
-| BPJS Kesehatan | `https://www.bpjs-kesehatan.go.id/` | Health insurance rates |
+| JDIH DJSN | `https://jdih.djsn.go.id/` | Social security norm setting: JKK, JKM, JP, JHT, JKP |
+| BPJS Ketenagakerjaan | `https://www.bpjsketenagakerjaan.go.id/peraturan.html` | Contribution rates and membership rules |
 
-> The manpower ministry domain is `kemnaker.go.id`. The older `kemenaker.go.id`
-> does not resolve.
+> `https://jdih.djsn.go.id/peraturan` redirects to a login page. Read the home
+> page, which links the regulations as PDFs, plus `/beritajdih` for news.
 
-Anything found here that is not in the BPK output must be confirmed against
-its official detail page before it enters the digest, and labelled with the
-source it actually came from.
+Anything found in tier 2 that is not in the BPK output must be confirmed
+against its official detail page before it enters the digest, and labelled
+with the source it actually came from.
+
+## Tier 2b - status validation (read by Claude)
+
+Used when a rule's current status is in doubt: still in force, amended
+(`Mengubah`), or revoked (`Mencabut`).
+
+| Portal | URL | Use |
+|---|---|---|
+| BPK | `https://peraturan.bpk.go.id` | Also tier 1. The record of a rule's status, its `status_reg` flag, and the instrument it amends or revokes. |
+| Ditjen PP | `https://peraturan.go.id/id` | Cross-ministry database ("Database Peraturan"): traces UU / PP / Perpres and their status, including the instruments a rule has revoked. |
+
+A rule that appears in one ministry's feed and not in another's is usually
+not a contradiction: the ministry publishes a *draft* or an implementing
+instrument. Check tier 2b before reporting a disagreement, and report the
+disagreement plainly if it survives the check.
 
 ## Tier 3 - web sweep (early signal, unconfirmed)
 
@@ -94,6 +142,15 @@ surf aimode --timeout 300 "BPJS Ketenagakerjaan iuran baru 2026"
 surf aimode --timeout 300 "peraturan THR 2026"
 surf aimode --timeout 300 "perubahan PHK 2026"
 ```
+
+One query per domain:
+
+- `peraturan baru ketenagakerjaan 2026`
+- `Permenaker baru 2026 upah lembur`
+- `PPh 21 tarif baru 2026 peraturan`
+- `BPJS Ketenagakerjaan iuran baru 2026`
+- `peraturan THR 2026`
+- `perubahan PHK 2026`
 
 `surf aimode` is Google AI Mode - no login needed, and it handles Indonesian
 queries well. Do **not** use the built-in `WebSearch` tool: it is flagged as
@@ -118,12 +175,3 @@ BPK lags publication by days to weeks, so this tier exists to catch rules
 that have been announced but not yet indexed. Everything found here goes into
 the **unconfirmed signals** section of the digest and never into the
 actionable sections.
-
-Suggested queries, one per domain:
-
-- `peraturan baru ketenagakerjaan 2026`
-- `Permenaker baru 2026 upah lembur`
-- `PPh 21 tarif baru 2026 peraturan`
-- `BPJS Ketenagakerjaan iuran baru 2026`
-- `peraturan THR 2026`
-- `perubahan PHK 2026`
