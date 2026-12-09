@@ -293,7 +293,6 @@ TEMA_QUERIES = (
 )
 ```
 
-> The comment text is cosmetic — the numeric ids are what the code uses. If a comment is garbled, leave it; **never change an id**. The ids are verified.
 
 Continue `collect.py` with the parsing helpers and the two parser functions:
 
