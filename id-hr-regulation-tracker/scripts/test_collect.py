@@ -153,6 +153,24 @@ class TestScopeFilter(unittest.TestCase):
         self.assertFalse(in_scope(_reg("Peraturan Badan Kepegawaian Negara")))
         self.assertFalse(in_scope(_reg("Keputusan Badan Kepegawaian Negara")))
 
+    def test_regional_legislation_category_is_out_of_scope(self):
+        self.assertFalse(in_scope(_reg("Peraturan Perundang-undangan Daerah")))
+
+    def test_central_rule_sharing_a_regional_prefix_is_in_scope(self):
+        self.assertTrue(in_scope(_reg("Peraturan Gubernur Lembaga Ketahanan Nasional")))
+
+
+class TestScopeFilterAgainstRealMarkup(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        doc = (FIXTURES / "bpk_regional_page.html").read_text(encoding="utf-8", errors="replace")
+        cls.regs = parse_list_page(doc)
+
+    def test_regional_rows_are_parsed_and_all_out_of_scope(self):
+        self.assertGreaterEqual(len(self.regs), 1)
+        for reg in self.regs:
+            self.assertFalse(in_scope(reg), f"{reg.kind} should be out of scope")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -256,7 +256,8 @@ def parse_detail_page(doc: str) -> DetailDates:
 
 OUT_OF_SCOPE_PATTERNS = (
     r"Peraturan Daerah",
-    r"Peraturan Gubernur",
+    r"Peraturan Perundang-undangan Daerah",
+    r"Peraturan Gubernur (?!Lembaga)",
     r"Peraturan Bupati",
     r"Peraturan Walikota",
     r"Peraturan Daerah Khusus",
