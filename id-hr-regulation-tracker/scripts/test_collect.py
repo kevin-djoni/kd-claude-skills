@@ -1,0 +1,896 @@
+"""Offline tests for collect.py. Never touches the network."""
+import json
+import sys
+import tempfile
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+import collect  # noqa: E402
+
+from collect import Reg, dedupe, parse_kind_number_year, parse_list_page  # noqa: E402
+from collect import parse_detail_page, parse_indonesian_date  # noqa: E402
+from collect import load_state, save_state  # noqa: E402
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+_MONTH_NAMES = (
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+)
+
+
+def _detail_doc_with_effective(days_ahead: int) -> str:
+    """A minimal BPK detail page whose only date is the effective date.
+
+    The date is relative to today so the countdown window stays inside the
+    test whatever day the suite runs on.
+    """
+    target = date.today() + timedelta(days=days_ahead)
+    value = f"{target.day} {_MONTH_NAMES[target.month - 1]} {target.year}"
+    return (
+        '<div class="col-lg-3 fw-bold">Tanggal Berlaku</div>'
+        f'<div class="col-lg-9"><span> {value} </span></div>'
+    )
+
+
+class TestKindNumberYear(unittest.TestCase):
+    def test_parses_nomor_tahun_form(self):
+        kind, number, year = parse_kind_number_year(
+            "Peraturan Menteri Ketenagakerjaan Nomor 12 Tahun 2026"
+        )
+        self.assertEqual(kind, "Peraturan Menteri Ketenagakerjaan")
+        self.assertEqual(number, "12")
+        self.assertEqual(year, "2026")
+
+    def test_parses_no_dot_citation_form(self):
+        kind, number, year = parse_kind_number_year(
+            "Peraturan Menteri Ketenagakerjaan NO. 12, BN 2026 (598); 4 hlm"
+        )
+        self.assertEqual(kind, "Peraturan Menteri Ketenagakerjaan")
+        self.assertEqual(number, "12")
+        self.assertEqual(year, "2026")
+
+    def test_unparseable_text_is_returned_verbatim(self):
+        kind, number, year = parse_kind_number_year("Peraturan Khusus")
+        self.assertEqual(kind, "Peraturan Khusus")
+        self.assertIsNone(number)
+        self.assertIsNone(year)
+
+    def test_composite_number_keeps_its_dot_separated_segments(self):
+        kind, number, year = parse_kind_number_year(
+            "Peraturan Menteri Keuangan Nomor 168/PMK.05/2015"
+        )
+        self.assertEqual(kind, "Peraturan Menteri Keuangan")
+        self.assertEqual(number, "168/PMK.05")
+        self.assertEqual(year, "2015")
+
+
+class TestParseListPage(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        cls.regs = parse_list_page(doc)
+
+    def test_finds_every_result_row(self):
+        self.assertEqual(len(self.regs), 10)
+
+    def test_row_fields_are_populated(self):
+        reg = self.regs[0]
+        self.assertTrue(reg.bpk_id.isdigit())
+        self.assertTrue(reg.url.startswith("https://peraturan.bpk.go.id/Details/"))
+        self.assertIn("Ketenagakerjaan", reg.kind)
+        self.assertEqual(reg.number, "12")
+        self.assertEqual(reg.year, "2026")
+        self.assertTrue(len(reg.title) > 20)
+        self.assertTrue(reg.abstract)
+
+    def test_status_text_is_captured_without_the_bullet(self):
+        reg = self.regs[0]
+        self.assertFalse(reg.status_text.startswith("•"))
+        self.assertTrue(reg.status_text)
+
+    def test_abstract_is_read_from_the_modal(self):
+        abstracts = [r.abstract for r in self.regs if r.abstract]
+        self.assertGreaterEqual(len(abstracts), 1)
+        self.assertTrue(any(len(a) > 80 for a in abstracts))
+
+    def test_dedupe_keeps_one_entry_per_bpk_id(self):
+        self.assertEqual(len(dedupe(self.regs + self.regs)), len(self.regs))
+
+    def test_category_and_status_are_captured(self):
+        reg = self.regs[0]
+        self.assertTrue(reg.category)
+        self.assertTrue(reg.status_reg)
+
+    def test_dedupe_prefers_the_tema_domain_hint(self):
+        plain = Reg(
+            bpk_id="999", url="u", kind="k", number="1", year="2026", title="t",
+            abstract="", status_text="", category="", status_reg="", domain_hint=None,
+        )
+        hinted = Reg(
+            bpk_id="999", url="u", kind="k", number="1", year="2026", title="t",
+            abstract="", status_text="", category="", status_reg="",
+            domain_hint="core-hr",
+        )
+        for merged in (dedupe([plain, hinted]), dedupe([hinted, plain])):
+            self.assertEqual(len(merged), 1)
+            self.assertEqual(merged[0].domain_hint, "core-hr")
+
+
+class TestIndonesianDate(unittest.TestCase):
+    def test_parses_full_month_name(self):
+        self.assertEqual(parse_indonesian_date("27 Agustus 2026"), "2026-08-27")
+
+    def test_parses_short_month_names(self):
+        self.assertEqual(parse_indonesian_date("3 Mei 2026"), "2026-05-03")
+
+    def test_returns_none_for_unparseable_text(self):
+        self.assertIsNone(parse_indonesian_date("tidak ada tanggal"))
+
+
+class TestParseDetailPage(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        doc = (FIXTURES / "bpk_detail_page.html").read_text(encoding="utf-8", errors="replace")
+        cls.dates = parse_detail_page(doc)
+
+    def test_extracts_all_three_dates(self):
+        self.assertIsNotNone(self.dates.enacted)
+        self.assertIsNotNone(self.dates.promulgated)
+        self.assertIsNotNone(self.dates.effective)
+
+    def test_dates_are_iso_formatted(self):
+        for value in (self.dates.enacted, self.dates.promulgated, self.dates.effective):
+            self.assertRegex(value, r"^\d{4}-\d{2}-\d{2}$")
+
+    def test_missing_date_is_none_not_an_exception(self):
+        self.assertIsNone(parse_detail_page("<html><body>nothing here</body></html>").effective)
+
+    def test_maps_each_label_to_its_own_date(self):
+        self.assertEqual(self.dates.enacted, "2026-08-24")
+        self.assertEqual(self.dates.promulgated, "2026-08-27")
+        self.assertEqual(self.dates.effective, "2026-08-27")
+
+    def test_rejects_impossible_calendar_dates(self):
+        self.assertIsNone(parse_indonesian_date("45 Agustus 2026"))
+        self.assertIsNone(parse_indonesian_date("31 Februari 2026"))
+
+
+from collect import in_scope  # noqa: E402
+
+
+def _reg(kind: str) -> Reg:
+    return Reg(
+        bpk_id="1", url="https://example.test/1", kind=kind, number="1", year="2026",
+        title="t", abstract="", status_text="", category="", status_reg="",
+    )
+
+
+class TestScopeFilter(unittest.TestCase):
+    def test_central_private_sector_rules_are_in_scope(self):
+        self.assertTrue(in_scope(_reg("Peraturan Menteri Ketenagakerjaan")))
+        self.assertTrue(in_scope(_reg("Peraturan Menteri Keuangan")))
+        self.assertTrue(in_scope(_reg("Peraturan Pemerintah (PP)")))
+        self.assertTrue(in_scope(_reg("Peraturan BPJS Ketenagakerjaan")))
+
+    def test_regional_rules_are_out_of_scope(self):
+        self.assertFalse(in_scope(_reg("Peraturan Daerah (Perda)")))
+        self.assertFalse(in_scope(_reg("Peraturan Gubernur (Pergub)")))
+        self.assertFalse(in_scope(_reg("Peraturan Bupati (Perbup)")))
+        self.assertFalse(in_scope(_reg("Peraturan Walikota (Perwali)")))
+
+    def test_asn_rules_are_out_of_scope(self):
+        self.assertFalse(in_scope(_reg("Peraturan Badan Kepegawaian Negara")))
+        self.assertFalse(in_scope(_reg("Keputusan Badan Kepegawaian Negara")))
+
+    def test_regional_legislation_category_is_out_of_scope(self):
+        self.assertFalse(in_scope(_reg("Peraturan Perundang-undangan Daerah")))
+
+    def test_central_rule_sharing_a_regional_prefix_is_in_scope(self):
+        self.assertTrue(in_scope(_reg("Peraturan Gubernur Lembaga Ketahanan Nasional")))
+
+
+class TestScopeFilterAgainstRealMarkup(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        doc = (FIXTURES / "bpk_regional_page.html").read_text(encoding="utf-8", errors="replace")
+        cls.regs = parse_list_page(doc)
+
+    def test_regional_rows_are_parsed_and_all_out_of_scope(self):
+        self.assertGreaterEqual(len(self.regs), 1)
+        for reg in self.regs:
+            self.assertFalse(in_scope(reg), f"{reg.kind} should be out of scope")
+
+
+from collect import (  # noqa: E402
+    JENIS_QUERIES,
+    MAX_PAGES_PER_QUERY,
+    TEMA_QUERIES,
+    Query,
+    build_queries,
+    fetch_all,
+)
+
+
+class TestBuildQueries(unittest.TestCase):
+    def test_covers_every_filter_for_every_year(self):
+        queries = build_queries([2025, 2026])
+        self.assertEqual(len(queries), 2 * (len(JENIS_QUERIES) + len(TEMA_QUERIES)))
+
+    def test_tema_queries_carry_a_domain_hint(self):
+        queries = build_queries([2026])
+        tema = [q for q in queries if q.filter == "tema"]
+        self.assertTrue(tema)
+        self.assertTrue(all(q.domain_hint for q in tema))
+
+
+class TestFetchAll(unittest.TestCase):
+    def test_unreachable_source_is_reported_not_raised(self):
+        def boom(url):
+            raise OSError("connection reset")
+
+        results, errors = fetch_all([Query(filter="jenis", filter_id=105, year=2026)], fetch=boom)
+        self.assertEqual(results, [])
+        self.assertTrue(any(e.reason == "unreachable" for e in errors))
+
+    def test_all_empty_is_flagged_as_empty_result(self):
+        def blank(url):
+            return "<html><body></body></html>"
+
+        results, errors = fetch_all([Query(filter="jenis", filter_id=105, year=2026)], fetch=blank)
+        self.assertEqual(results, [])
+        self.assertTrue(any(e.reason == "empty_result" for e in errors))
+
+    def test_successful_fetch_parses_rows(self):
+        doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        results, errors = fetch_all(
+            [Query(filter="jenis", filter_id=105, year=2026)], fetch=lambda url: doc
+        )
+        self.assertGreaterEqual(len(results), 5)
+        self.assertEqual(errors, [])
+
+    def test_follows_pagination_to_the_last_page(self):
+        doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        requested = []
+
+        def fake_fetch(url):
+            requested.append(url)
+            return doc
+
+        fetch_all([Query(filter="jenis", filter_id=105, year=2026)], fetch=fake_fetch)
+        self.assertEqual(len(requested), 2)
+        self.assertTrue(any("p=2" in url for url in requested))
+
+    def test_a_failing_page_keeps_the_rows_already_parsed(self):
+        page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            if "p=2" in url:
+                raise OSError("connection reset")
+            return page_one
+
+        results, errors = fetch_all(
+            [Query(filter="jenis", filter_id=105, year=2026)], fetch=fake_fetch
+        )
+        page_one_ids = {r.bpk_id for r in parse_list_page(page_one)}
+        self.assertTrue(page_one_ids & {r.bpk_id for r in results})
+        self.assertTrue(any(e.reason == "unreachable" and "p=2" in e.source for e in errors))
+
+    def test_a_result_set_deeper_than_the_cap_is_reported_as_truncated(self):
+        page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        deep = page_one.replace("&amp;p=2", f"&amp;p={MAX_PAGES_PER_QUERY + 1}")
+
+        _, errors = fetch_all(
+            [Query(filter="jenis", filter_id=105, year=2026)],
+            fetch=lambda url: deep,
+        )
+        self.assertTrue(any(e.reason == "truncated" for e in errors))
+
+    def test_accumulates_rows_across_pages(self):
+        page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        page_two = (FIXTURES / "bpk_regional_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return page_two if "p=2" in url else page_one
+
+        results, _ = fetch_all(
+            [Query(filter="jenis", filter_id=105, year=2026)], fetch=fake_fetch
+        )
+        page_one_ids = {r.bpk_id for r in parse_list_page(page_one)}
+        page_two_ids = {r.bpk_id for r in parse_list_page(page_two)}
+        self.assertTrue(page_one_ids & {r.bpk_id for r in results})
+        self.assertTrue(page_two_ids & {r.bpk_id for r in results})
+
+    def test_unreachable_is_not_also_reported_as_empty_result(self):
+        def boom(url):
+            raise OSError("connection reset")
+
+        _, errors = fetch_all([Query(filter="jenis", filter_id=105, year=2026)], fetch=boom)
+        self.assertFalse(any(e.reason == "empty_result" for e in errors))
+
+
+from collect import apply_state, days_until, diff, due_windows, reg_payload  # noqa: E402
+
+
+def _make_reg(bpk_id: str, effective: str | None = None) -> Reg:
+    return Reg(
+        bpk_id=bpk_id, url="https://example.test/x", kind="Peraturan Menteri Ketenagakerjaan",
+        number="1", year="2026", title="t", abstract="", status_text="",
+        category="", status_reg="", effective_date=effective,
+    )
+
+
+class TestCountdown(unittest.TestCase):
+    def test_far_future_item_has_no_window(self):
+        self.assertEqual(due_windows(120, set()), [])
+
+    def test_ninety_day_window_fires_at_ninety(self):
+        self.assertEqual(due_windows(90, set()), ["90"])
+
+    def test_twenty_eight_days_fires_the_thirty_day_window(self):
+        self.assertEqual(due_windows(28, set())[-1], "30")
+
+    def test_already_notified_window_does_not_fire_again(self):
+        self.assertEqual(due_windows(28, {"30"}), ["90"])
+
+    def test_past_effective_date_never_fires(self):
+        self.assertEqual(due_windows(-5, set()), [])
+
+    def test_days_until_handles_missing_and_invalid_dates(self):
+        self.assertIsNone(days_until(None, date(2026, 12, 9)))
+        self.assertIsNone(days_until("not-a-date", date(2026, 12, 9)))
+        self.assertEqual(days_until("2026-12-19", date(2026, 12, 9)), 10)
+
+
+class TestDiff(unittest.TestCase):
+    def test_new_item_is_reported_once_then_remembered(self):
+        state = {"version": 1, "last_run": None, "seen": {}}
+        results = [_make_reg("111")]
+        new_items, due = diff(results, state, date(2026, 12, 9))
+        self.assertEqual(len(new_items), 1)
+        apply_state(state, results, due, date(2026, 12, 9))
+        new_items_again, _ = diff(results, state, date(2026, 12, 10))
+        self.assertEqual(new_items_again, [])
+
+    def test_countdown_fires_once_then_goes_quiet(self):
+        state = {"version": 1, "last_run": None, "seen": {}}
+        results = [_make_reg("222", effective="2026-10-07")]
+        _, due = diff(results, state, date(2026, 9, 10))
+        self.assertTrue(due)
+        apply_state(state, results, due, date(2026, 9, 10))
+        _, due_again = diff(results, state, date(2026, 9, 11))
+        self.assertEqual(due_again, [])
+
+    def test_a_revised_effective_date_is_persisted(self):
+        state = {
+            "version": 1, "last_run": None,
+            "seen": {"1": {"title": "t", "kind": "k", "status": "",
+                           "effective_date": "2026-04-06", "notified_windows": []}},
+        }
+        apply_state(state, [_make_reg("1", effective="2026-05-16")], [], date(2026, 2, 20))
+        self.assertEqual(state["seen"]["1"]["effective_date"], "2026-05-16")
+        self.assertEqual(state["seen"]["1"]["notified_windows"], [])
+
+    def test_known_item_absent_from_results_still_gets_its_countdown(self):
+        state = {
+            "version": 1,
+            "last_run": None,
+            "seen": {
+                "333": {
+                    "title": "t", "kind": "k", "status": "",
+                    "effective_date": "2026-10-07", "notified_windows": [],
+                }
+            },
+        }
+        _, due = diff([], state, date(2026, 9, 10))
+        self.assertEqual(len(due), 1)
+        self.assertEqual(due[0]["bpk_id"], "333")
+
+
+class TestDueSoonPayload(unittest.TestCase):
+    """A due_soon entry must carry the citation the digest has to print."""
+
+    def _reg(self) -> Reg:
+        return Reg(
+            bpk_id="404",
+            url="https://peraturan.bpk.go.id/Details/404/peraturan-menteri-ketenagakerjaan",
+            kind="Peraturan Menteri Ketenagakerjaan",
+            number="27", year="2026", title="Contoh Peraturan",
+            abstract="Ringkasan abstrak peraturan.",
+            status_text="Berlaku mulai 3 bulan yang lalu",
+            category="Peraturan Menteri Ketenagakerjaan", status_reg="Mengubah",
+            effective_date=(date.today() + timedelta(days=45)).isoformat(),
+            domain_hint="core-hr",
+        )
+
+    def test_a_due_soon_entry_carries_the_full_citation(self):
+        reg = self._reg()
+        state = {"version": 1, "last_run": None, "seen": {}}
+        _, due = diff([reg], state, date.today())
+        self.assertEqual(len(due), 1)
+        entry = due[0]
+        self.assertEqual(entry["url"], reg.url)
+        self.assertEqual(entry["number"], "27")
+        self.assertEqual(entry["year"], "2026")
+        self.assertEqual(entry["abstract"], reg.abstract)
+        self.assertEqual(entry["status"], "belum_berlaku")
+        self.assertEqual(entry["domain_hint"], "core-hr")
+        self.assertEqual(entry["category"], reg.category)
+        self.assertEqual(entry["status_reg"], "Mengubah")
+
+    def test_a_rule_that_dropped_out_of_the_results_keeps_only_what_state_holds(self):
+        state = {
+            "version": 1, "last_run": None,
+            "seen": {
+                "555": {
+                    "title": "Judul lama", "kind": "Peraturan Pemerintah",
+                    "status": "belum_berlaku",
+                    "effective_date": (date.today() + timedelta(days=45)).isoformat(),
+                    "notified_windows": [],
+                }
+            },
+        }
+        _, due = diff([], state, date.today())
+        self.assertEqual(len(due), 1)
+        entry = due[0]
+        self.assertEqual(entry["title"], "Judul lama")
+        self.assertEqual(entry["kind"], "Peraturan Pemerintah")
+        self.assertEqual(entry["status"], "belum_berlaku")
+        self.assertIsNone(entry["url"])
+        self.assertIsNone(entry["number"])
+        self.assertIsNone(entry["domain_hint"])
+
+    def test_the_payload_carries_the_citation_of_a_due_soon_rule(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        seed = parse_list_page(list_doc)[0]
+        state = {
+            "version": 1, "last_run": None,
+            "seen": {
+                seed.bpk_id: {
+                    "first_seen": "2026-01-01", "title": seed.title, "kind": seed.kind,
+                    "status": "belum_berlaku",
+                    "effective_date": (date.today() + timedelta(days=45)).isoformat(),
+                    "notified_windows": [],
+                }
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                main(
+                    ["--state", str(state_path)],
+                    fetch=lambda url: list_doc,
+                    detail_fetch=lambda url: _detail_doc_with_effective(45),
+                )
+            payload = json.loads(buffer.getvalue())
+
+        entry = next(e for e in payload["due_soon"] if e["bpk_id"] == seed.bpk_id)
+        self.assertEqual(entry["url"], seed.url)
+        self.assertEqual(entry["number"], seed.number)
+        self.assertEqual(entry["year"], seed.year)
+        self.assertEqual(entry["status"], "belum_berlaku")
+        self.assertIsNotNone(entry["domain_hint"])
+        self.assertTrue(entry["abstract"])
+        self.assertEqual(entry["category"], seed.category)
+        self.assertEqual(entry["status_reg"], seed.status_reg)
+
+
+class TestNoDuplicateReporting(unittest.TestCase):
+    """A rule that is new must be reported once, not in both lists."""
+
+    def _run(self, state_path):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            main(
+                ["--state", str(state_path)],
+                fetch=lambda url: list_doc,
+                detail_fetch=lambda url: _detail_doc_with_effective(45),
+            )
+        return json.loads(buffer.getvalue())
+
+    def test_a_new_rule_is_not_also_listed_as_due_soon(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = self._run(Path(tmp) / "seen.json")
+        new_ids = {item["bpk_id"] for item in payload["new"]}
+        due_ids = {item["bpk_id"] for item in payload["due_soon"]}
+        self.assertTrue(new_ids)
+        self.assertFalse(new_ids & due_ids)
+
+    def test_the_countdown_window_of_a_new_rule_is_still_consumed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            self._run(state_path)
+            second = self._run(state_path)
+        self.assertEqual(second["due_soon"], [])
+        self.assertEqual(second["new"], [])
+
+
+class TestEmptyResultBaseline(unittest.TestCase):
+    """A filter that stops returning rows is a markup change, not an empty year."""
+
+    LIST_DOC = None
+
+    def _list_doc(self):
+        if self.LIST_DOC is None:
+            self.LIST_DOC = (FIXTURES / "bpk_list_page.html").read_text(
+                encoding="utf-8", errors="replace"
+            )
+        return self.LIST_DOC
+
+    def _run(self, state, fetch):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                main(
+                    ["--state", str(state_path), "--years", "2026"],
+                    fetch=fetch,
+                    detail_fetch=lambda url: _detail_doc_with_effective(45),
+                )
+            payload = json.loads(buffer.getvalue())
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+        return payload, saved
+
+    def _fetch_with_one_empty_filter(self):
+        list_doc = self._list_doc()
+
+        def fake_fetch(url):
+            if "jenis=105&tahun=2026" in url:
+                return "<html><body>tidak ada hasil</body></html>"
+            return list_doc
+
+        return fake_fetch
+
+    def test_a_filter_that_stopped_returning_rows_is_reported(self):
+        state = {
+            "version": 1, "last_run": None, "seen": {},
+            "query_rows": {"jenis=105&tahun=2026": 17},
+        }
+        payload, _ = self._run(state, self._fetch_with_one_empty_filter())
+        self.assertFalse(payload["sources_ok"])
+        self.assertTrue(
+            any(
+                e["reason"] == "empty_result" and e["source"] == "jenis=105&tahun=2026"
+                for e in payload["errors"]
+            ),
+            payload["errors"],
+        )
+
+    def test_a_filter_that_never_returned_rows_is_not_an_error(self):
+        state = {"version": 1, "last_run": None, "seen": {}, "query_rows": {}}
+        payload, _ = self._run(state, self._fetch_with_one_empty_filter())
+        self.assertTrue(payload["sources_ok"])
+        self.assertFalse(
+            [e for e in payload["errors"] if e["reason"] == "empty_result"],
+            payload["errors"],
+        )
+
+    def test_the_stored_row_counts_are_updated_after_the_run(self):
+        state = {
+            "version": 1, "last_run": None, "seen": {},
+            "query_rows": {"jenis=105&tahun=2026": 17},
+        }
+        _, saved = self._run(state, self._fetch_with_one_empty_filter())
+        rows = saved["query_rows"]
+        self.assertEqual(rows["jenis=105&tahun=2026"], 0)
+        self.assertGreater(rows["jenis=217&tahun=2026"], 0)
+
+
+class TestStateStorage(unittest.TestCase):
+    """What the state file records about a rule and about the run itself."""
+
+    def test_the_stored_status_is_the_derived_one_not_the_relative_prose(self):
+        reg = Reg(
+            bpk_id="1", url="https://example.test/1", kind="Peraturan Menteri Ketenagakerjaan",
+            number="12", year="2026", title="t", abstract="",
+            status_text="Berlaku mulai 3 bulan yang lalu", category="", status_reg="",
+            effective_date="2027-01-06",
+        )
+        state = {"version": 1, "last_run": None, "seen": {}}
+        apply_state(state, [reg], [], date(2026, 12, 9))
+        self.assertEqual(state["seen"]["1"]["status"], "belum_berlaku")
+
+    def test_a_rule_without_an_effective_date_is_stored_as_unknown(self):
+        reg = Reg(
+            bpk_id="2", url="https://example.test/2", kind="Peraturan Pemerintah",
+            number="3", year="2026", title="t", abstract="",
+            status_text="Berlaku", category="", status_reg="",
+        )
+        state = {"version": 1, "last_run": None, "seen": {}}
+        apply_state(state, [reg], [], date(2026, 12, 9))
+        self.assertEqual(state["seen"]["2"]["status"], "unknown")
+
+    def test_the_stored_last_run_is_a_timestamp_with_an_offset(self):
+        state = {"version": 1, "last_run": None, "seen": {}}
+        apply_state(state, [], [], date(2026, 12, 9))
+        self.assertRegex(
+            state["last_run"],
+            r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$",
+        )
+
+
+class TestStatePersistence(unittest.TestCase):
+    def test_missing_file_yields_an_empty_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = load_state(Path(tmp) / "nope.json")
+        self.assertEqual(state["seen"], {})
+
+    def test_corrupt_file_is_quarantined_not_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            path.write_bytes(b"\xff\xfe not json")
+            state = load_state(path)
+            self.assertEqual(state["seen"], {})
+            self.assertFalse(path.exists())
+            self.assertTrue(path.with_name("seen.json.corrupt").exists())
+
+    def test_a_shape_wrong_seen_is_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            path.write_text(json.dumps({"version": 1, "seen": []}), encoding="utf-8")
+            state = load_state(path)
+        self.assertEqual(state["seen"], {})
+
+    def test_unusable_state_files_are_quarantined(self):
+        cases = {
+            "undecodable": b"\xff\xfe not json",
+            "not_an_object": json.dumps([1, 2]).encode("utf-8"),
+            "seen_not_a_mapping": json.dumps({"version": 1, "seen": []}).encode("utf-8"),
+        }
+        for name, raw in cases.items():
+            with self.subTest(case=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "seen.json"
+                    path.write_bytes(raw)
+                    state = load_state(path)
+                    self.assertEqual(state["seen"], {})
+                    self.assertFalse(path.exists())
+                    self.assertTrue(path.with_name("seen.json.corrupt").exists())
+
+    def test_quarantine_never_overwrites_an_earlier_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            for _ in range(2):
+                path.write_text(json.dumps({"version": 1, "seen": []}), encoding="utf-8")
+                load_state(path)
+            self.assertTrue(path.with_name("seen.json.corrupt").exists())
+            self.assertTrue(path.with_name("seen.json.corrupt.1").exists())
+
+    def test_save_then_load_round_trips(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            state = {"version": 1, "last_run": None, "seen": {"1": {"title": "t"}}}
+            save_state(path, state)
+            self.assertEqual(load_state(path), state)
+
+    def test_save_state_leaves_no_temp_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            save_state(path, {"version": 1, "last_run": None, "seen": {}})
+            self.assertFalse(path.with_name("seen.json.tmp").exists())
+
+
+import contextlib  # noqa: E402
+import io  # noqa: E402
+
+from collect import MAX_ERRORS_REPORTED, main  # noqa: E402
+
+
+class TestEndToEnd(unittest.TestCase):
+    def test_stdout_is_forced_to_utf8(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        detail_doc = (FIXTURES / "bpk_detail_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return detail_doc if "/Details/" in url else list_doc
+
+        class Stdout(io.StringIO):
+            encoding = "cp1252"
+
+            def reconfigure(self, encoding=None, **kwargs):
+                self.encoding = encoding
+
+        stream = Stdout()
+        with tempfile.TemporaryDirectory() as tmp:
+            with contextlib.redirect_stdout(stream):
+                main(["--state", str(Path(tmp) / "seen.json")], fetch=fake_fetch, detail_fetch=fake_fetch)
+        self.assertEqual(stream.encoding, "utf-8")
+
+    def test_emits_the_documented_payload(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        detail_doc = (FIXTURES / "bpk_detail_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return detail_doc if "/Details/" in url else list_doc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                code = main(["--state", str(state_path)], fetch=fake_fetch, detail_fetch=fake_fetch)
+            self.assertEqual(code, 0)
+            payload = json.loads(buffer.getvalue())
+            self.assertTrue(state_path.exists())
+
+        self.assertIn("run_date", payload)
+        self.assertIn("sources_ok", payload)
+        self.assertIn("errors", payload)
+        self.assertIn("new", payload)
+        self.assertIn("due_soon", payload)
+        self.assertIn("stats", payload)
+        self.assertGreater(payload["stats"]["in_scope"], 0)
+        self.assertGreater(len(payload["new"]), 0)
+
+    def test_second_run_reports_nothing_new(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        detail_doc = (FIXTURES / "bpk_detail_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return detail_doc if "/Details/" in url else list_doc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                main(["--state", str(state_path)], fetch=fake_fetch, detail_fetch=fake_fetch)
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                main(["--state", str(state_path)], fetch=fake_fetch, detail_fetch=fake_fetch)
+            payload = json.loads(buffer.getvalue())
+
+        self.assertEqual(len(payload["new"]), 0)
+
+    def test_first_run_flag_is_set_only_on_the_first_run(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        detail_doc = (FIXTURES / "bpk_detail_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return detail_doc if "/Details/" in url else list_doc
+
+        payloads = []
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            for _ in range(2):
+                buffer = io.StringIO()
+                with contextlib.redirect_stdout(buffer):
+                    main(["--state", str(state_path)], fetch=fake_fetch, detail_fetch=fake_fetch)
+                payloads.append(json.loads(buffer.getvalue()))
+
+        self.assertTrue(payloads[0]["first_run"])
+        self.assertFalse(payloads[1]["first_run"])
+
+    def test_only_new_items_are_enriched(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        detail_doc = (FIXTURES / "bpk_detail_page.html").read_text(encoding="utf-8", errors="replace")
+        detail_calls = []
+
+        def fake_fetch(url):
+            return detail_doc if "/Details/" in url else list_doc
+
+        def counting_detail_fetch(url):
+            detail_calls.append(url)
+            return detail_doc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                main(
+                    ["--state", str(state_path)],
+                    fetch=fake_fetch,
+                    detail_fetch=counting_detail_fetch,
+                )
+            first_run_calls = len(detail_calls)
+            with contextlib.redirect_stdout(io.StringIO()):
+                main(
+                    ["--state", str(state_path)],
+                    fetch=fake_fetch,
+                    detail_fetch=counting_detail_fetch,
+                )
+
+        self.assertGreater(first_run_calls, 0)
+        self.assertEqual(len(detail_calls), first_run_calls)
+
+
+class TestDetailParseFailure(unittest.TestCase):
+    def test_a_detail_page_without_dates_is_reported_as_a_parse_error(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                main(
+                    ["--state", str(Path(tmp) / "seen.json")],
+                    fetch=lambda url: list_doc,
+                    detail_fetch=lambda url: "<html><body>tidak ada tanggal</body></html>",
+                )
+            payload = json.loads(buffer.getvalue())
+
+        self.assertFalse(payload["sources_ok"])
+        self.assertTrue(payload["errors"])
+        self.assertTrue(all(e["reason"] == "parse_error" for e in payload["errors"]))
+        self.assertTrue(any("/Details/" in e["source"] for e in payload["errors"]))
+        self.assertTrue(all(item["effective_date"] is None for item in payload["new"]))
+
+
+class TestRegPayloadStatus(unittest.TestCase):
+    def _reg(self, effective):
+        from collect import Reg
+        return Reg(
+            bpk_id="1", url="https://example.test/1", kind="Peraturan Menteri Ketenagakerjaan",
+            number="12", year="2026", title="t", abstract="", status_text="Berlaku",
+            category="", status_reg="", effective_date=effective,
+        )
+
+    def test_a_future_date_is_not_yet_in_force(self):
+        payload = reg_payload(self._reg("2027-01-06"), date(2026, 12, 9))
+        self.assertEqual(payload["status"], "belum_berlaku")
+
+    def test_a_past_date_is_in_force(self):
+        payload = reg_payload(self._reg("2026-08-27"), date(2026, 12, 9))
+        self.assertEqual(payload["status"], "berlaku")
+
+    def test_a_missing_date_is_unknown(self):
+        payload = reg_payload(self._reg(None), date(2026, 12, 9))
+        self.assertEqual(payload["status"], "unknown")
+
+    def test_the_payload_carries_the_category_and_the_amendment_flag(self):
+        reg = Reg(
+            bpk_id="1", url="https://example.test/1", kind="Peraturan Menteri Ketenagakerjaan",
+            number="12", year="2026", title="t", abstract="a", status_text="Berlaku",
+            category="Peraturan Menteri Ketenagakerjaan", status_reg="Mencabut",
+            effective_date="2026-08-27",
+        )
+        payload = reg_payload(reg, date(2026, 12, 9))
+        self.assertEqual(payload["category"], "Peraturan Menteri Ketenagakerjaan")
+        self.assertEqual(payload["status_reg"], "Mencabut")
+
+
+class TestErrorReportingIsBounded(unittest.TestCase):
+    def test_the_error_list_is_capped_and_the_true_count_reported(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return list_doc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                main(["--state", str(state_path)], fetch=fake_fetch, detail_fetch=fake_fetch)
+            payload = json.loads(buffer.getvalue())
+
+        self.assertLessEqual(len(payload["errors"]), MAX_ERRORS_REPORTED)
+        self.assertEqual(payload["error_count"], len(payload["errors"]))
+        self.assertFalse(payload["sources_ok"])
+
+    def test_the_cap_actually_truncates_a_long_error_list(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return list_doc
+
+        original = collect.MAX_ERRORS_REPORTED
+        collect.MAX_ERRORS_REPORTED = 3
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                state_path = Path(tmp) / "seen.json"
+                buffer = io.StringIO()
+                with contextlib.redirect_stdout(buffer):
+                    main(["--state", str(state_path)], fetch=fake_fetch, detail_fetch=fake_fetch)
+                payload = json.loads(buffer.getvalue())
+        finally:
+            collect.MAX_ERRORS_REPORTED = original
+
+        self.assertEqual(len(payload["errors"]), 3)
+        self.assertGreater(payload["error_count"], 3)
+        self.assertFalse(payload["sources_ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()

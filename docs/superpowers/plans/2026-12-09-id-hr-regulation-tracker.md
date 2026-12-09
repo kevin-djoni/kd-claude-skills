@@ -8,6 +8,32 @@
 
 **Tech Stack:** Python 3.12 (standard library only — `urllib`, `re`, `html`, `json`, `dataclasses`, `concurrent.futures`, `unittest`), `surf` CLI for the web sweep, Claude Code skills framework.
 
+## Post-review amendments
+
+The final whole-branch review raised findings that the task plan above does not
+contain. They were applied after the plan was executed, in this order:
+
+- **Detail-page parse failure was silent.** `fetch_detail` returning all-None
+  dates must raise a `parse_error`, not leave every effective date null while
+  `sources_ok` stayed true. (`6a1f901`)
+- **`due_soon` entries were too thin to publish.** They now carry `url`,
+  `number`, `year`, `abstract`, `status` and `domain_hint`, and `category` /
+  `status_reg` are surfaced rather than discarded. (`9064ce9`)
+- **Composite citations were truncated.** `Nomor 168/PMK.05/2015` yielded
+  `168/PMK`; the number group now allows dots and takes the year from the
+  number's last segment. (`a2b0576`)
+- **A newly found rule was reported twice**, in both `new` and `due_soon`.
+  `main` now drops `due_soon` entries that are already in `new`. (`34e3fe3`)
+- **`empty_result` was all-or-nothing.** A per-query row-count baseline in
+  state now detects a filter that stopped returning rows. (`cafac88`)
+- **State stores a derived status and a timestamped `last_run`.** (`0f59aaa`)
+- **`SKILL.md` was corrected** on `due_soon` keys, the non-durable cron, the
+  working directory, Indonesian trigger terms, the P2/P3 failure rule, the
+  `domain_hint` mapping and the cross-section dedupe rule. (`db85a2f`)
+- **The reported error list is capped** with the true total in `error_count`.
+
+---
+
 ## Global Constraints
 
 - **Python 3.12, standard library only.** No `pip install`. `requests`, `bs4`, `lxml`, `pytest` are forbidden — `urllib` + `re` is sufficient and the regexes below are written against the real markup.
@@ -218,6 +244,8 @@ BPK_DETAIL = f"{BPK_BASE}/Details"
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) kd-claude-skills/1.0"
 HTTP_TIMEOUT = 30
 MAX_WORKERS = 8
+MAX_PAGES_PER_QUERY = 120
+REQUEST_DELAY = 0.05
 COUNTDOWN_WINDOWS = (90, 30, 7)
 
 
@@ -262,7 +290,8 @@ class DetailDates:
 @dataclass
 class FetchError:
     source: str
-    reason: str            # "unreachable" | "empty_result" | "parse_error"
+    reason: str            # "unreachable" | "empty_result" | "parse_error" | "truncated"
+                          # | "detail_unreachable"
     detail: str
 
 
@@ -293,7 +322,6 @@ TEMA_QUERIES = (
 )
 ```
 
-> The comment text is cosmetic — the numeric ids are what the code uses. If a comment is garbled, leave it; **never change an id**. The ids are verified.
 
 Continue `collect.py` with the parsing helpers and the two parser functions:
 
@@ -484,6 +512,15 @@ class TestParseDetailPage(unittest.TestCase):
         for value in (self.dates.enacted, self.dates.promulgated, self.dates.effective):
             self.assertRegex(value, r"^\d{4}-\d{2}-\d{2}$")
 
+    def test_maps_each_label_to_its_own_date(self):
+        self.assertEqual(self.dates.enacted, "2026-08-24")
+        self.assertEqual(self.dates.promulgated, "2026-08-27")
+        self.assertEqual(self.dates.effective, "2026-08-27")
+
+    def test_rejects_impossible_calendar_dates(self):
+        self.assertIsNone(parse_indonesian_date("45 Agustus 2026"))
+        self.assertIsNone(parse_indonesian_date("31 Februari 2026"))
+
     def test_missing_date_is_none_not_an_exception(self):
         self.assertIsNone(parse_detail_page("<html><body>nothing here</body></html>").effective)
 ```
@@ -499,7 +536,18 @@ Expected: `ImportError: cannot import name 'parse_detail_page'`.
 
 - [ ] **Step 4: Implement the detail parser**
 
-Append to `id-hr-regulation-tracker/scripts/collect.py`:
+First, extend the import block in `id-hr-regulation-tracker/scripts/collect.py` to:
+
+```python
+from __future__ import annotations
+
+import html as html_lib
+import re
+from dataclasses import dataclass
+from datetime import date
+```
+
+Then append the implementation:
 
 ```python
 # --------------------------------------------------------------------------
@@ -532,7 +580,10 @@ def parse_indonesian_date(text: str) -> str | None:
     month = _MONTHS_ID.get(month_name.lower())
     if not month:
         return None
-    return f"{int(year):04d}-{month:02d}-{int(day):02d}"
+    try:
+        return date(int(year), month, int(day)).isoformat()
+    except ValueError:
+        return None
 
 
 def parse_detail_page(doc: str) -> DetailDates:
@@ -542,7 +593,7 @@ def parse_detail_page(doc: str) -> DetailDates:
         label = match.group("label").strip().lower()
         fields[label] = match.group("value")
     return DetailDates(
-        enacted=parse_indonesian_date(fields.get("tanggal penetration", "")),
+        enacted=parse_indonesian_date(fields.get("tanggal penetapan", "")),
         promulgated=parse_indonesian_date(fields.get("tanggal pengundangan", "")),
         effective=parse_indonesian_date(fields.get("tanggal berlaku", "")),
     )
@@ -555,7 +606,7 @@ cd "D:/Kevin/Claude Skills/kd-claude-skills/id-hr-regulation-tracker"
 python scripts/test_collect.py -v
 ```
 
-Expected: all tests report `ok`. If `test_extracts_all_three_dates` fails, print the parsed `DetailDates` to see which label was not found - the BPK label text must match the keys `tanggal penetration`, `tanggal pengundangan`, `tanggal berlaku` exactly.
+Expected: all tests report `ok`. If `test_extracts_all_three_dates` fails, print the parsed `DetailDates` to see which label was not found - the BPK label text must match the keys `tanggal penetapan`, `tanggal pengundangan`, `tanggal berlaku` exactly. (The live BPK label is "Tanggal Penetapan", lowercased to `tanggal penetapan`.)
 
 - [ ] **Step 6: Commit**
 
@@ -612,9 +663,48 @@ class TestScopeFilter(unittest.TestCase):
     def test_asn_rules_are_out_of_scope(self):
         self.assertFalse(in_scope(_reg("Peraturan Badan Kepegawaian Negara")))
         self.assertFalse(in_scope(_reg("Keputusan Badan Kepegawaian Negara")))
+
+    def test_regional_legislation_category_is_out_of_scope(self):
+        self.assertFalse(in_scope(_reg("Peraturan Perundang-undangan Daerah")))
+
+    def test_central_rule_sharing_a_regional_prefix_is_in_scope(self):
+        self.assertTrue(in_scope(_reg("Peraturan Gubernur Lembaga Ketahanan Nasional")))
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [ ] **Step 2: Capture a regional fixture and add a fixture-backed test**
+
+Regional rules reach the collector through the `tema` queries, so the filter
+needs a real regional page to be tested against.
+
+```bash
+cd "D:/Kevin/Claude Skills/kd-claude-skills/id-hr-regulation-tracker"
+curl -sL -m 60 -A "Mozilla/5.0"   "https://peraturan.bpk.go.id/Search?jenis=19&tahun=2026"   -o scripts/fixtures/bpk_regional_page.html
+wc -c scripts/fixtures/bpk_regional_page.html
+```
+
+Expected: a page with at least one result row. `jenis=19` is "Peraturan Daerah (Perda)".
+
+Then append to `id-hr-regulation-tracker/scripts/test_collect.py`:
+
+```python
+from collect import parse_list_page  # noqa: E402
+
+
+class TestScopeFilterAgainstRealMarkup(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        doc = (FIXTURES / "bpk_regional_page.html").read_text(encoding="utf-8", errors="replace")
+        cls.regs = parse_list_page(doc)
+
+    def test_regional_rows_are_parsed_and_all_out_of_scope(self):
+        self.assertGreaterEqual(len(self.regs), 1)
+        for reg in self.regs:
+            self.assertFalse(in_scope(reg), f"{reg.kind} should be out of scope")
+```
+
+`parse_list_page` is already imported at the top of the test file, so do not add a second import for it - only add `in_scope` if it is not already imported at module level.
+
+- [ ] **Step 3: Run the test to verify it fails**
 
 ```bash
 cd "D:/Kevin/Claude Skills/kd-claude-skills/id-hr-regulation-tracker"
@@ -623,7 +713,7 @@ python scripts/test_collect.py -v
 
 Expected: `ImportError: cannot import name 'in_scope'`.
 
-- [ ] **Step 3: Implement the scope filter**
+- [ ] **Step 4: Implement the scope filter**
 
 Append to `id-hr-regulation-tracker/scripts/collect.py`:
 
@@ -634,7 +724,8 @@ Append to `id-hr-regulation-tracker/scripts/collect.py`:
 
 OUT_OF_SCOPE_PATTERNS = (
     r"Peraturan Daerah",
-    r"Peraturan Gubernur",
+    r"Peraturan Perundang-undangan Daerah",
+    r"Peraturan Gubernur (?!Lembaga)",
     r"Peraturan Bupati",
     r"Peraturan Walikota",
     r"Peraturan Daerah Khusus",
@@ -652,7 +743,7 @@ def in_scope(reg: Reg) -> bool:
     )
 ```
 
-- [ ] **Step 4: Run the test to verify it passes**
+- [ ] **Step 5: Run the test to verify it passes**
 
 ```bash
 cd "D:/Kevin/Claude Skills/kd-claude-skills/id-hr-regulation-tracker"
@@ -661,10 +752,11 @@ python scripts/test_collect.py -v
 
 Expected: all tests report `ok`.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
 cd "D:/Kevin/Claude Skills/kd-claude-skills"
+git add id-hr-regulation-tracker/scripts/fixtures/bpk_regional_page.html
 git commit -m "feat(regulation-tracker): filter to private-sector central rules
 
 Regional instruments and ASN rules do not bind the customer's workforce,
@@ -696,6 +788,8 @@ from __future__ import annotations
 
 import html as html_lib
 import re
+import threading
+import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -752,6 +846,65 @@ class TestFetchAll(unittest.TestCase):
         )
         self.assertGreaterEqual(len(results), 5)
         self.assertEqual(errors, [])
+
+    def test_follows_pagination_to_the_last_page(self):
+        doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        requested = []
+
+        def fake_fetch(url):
+            requested.append(url)
+            return doc
+
+        fetch_all([Query(filter="jenis", filter_id=105, year=2026)], fetch=fake_fetch)
+        self.assertEqual(len(requested), 2)
+        self.assertTrue(any("p=2" in url for url in requested))
+
+    def test_a_failing_page_keeps_the_rows_already_parsed(self):
+        page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            if "p=2" in url:
+                raise OSError("connection reset")
+            return page_one
+
+        results, errors = fetch_all(
+            [Query(filter="jenis", filter_id=105, year=2026)], fetch=fake_fetch
+        )
+        page_one_ids = {r.bpk_id for r in parse_list_page(page_one)}
+        self.assertTrue(page_one_ids & {r.bpk_id for r in results})
+        self.assertTrue(any(e.reason == "unreachable" and "p=2" in e.source for e in errors))
+
+    def test_a_result_set_deeper_than_the_cap_is_reported_as_truncated(self):
+        page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        deep = page_one.replace("&amp;p=2", "&amp;p=63")
+
+        _, errors = fetch_all(
+            [Query(filter="jenis", filter_id=105, year=2026)],
+            fetch=lambda url: deep,
+        )
+        self.assertTrue(any(e.reason == "truncated" for e in errors))
+
+    def test_accumulates_rows_across_pages(self):
+        page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        page_two = (FIXTURES / "bpk_regional_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return page_two if "p=2" in url else page_one
+
+        results, _ = fetch_all(
+            [Query(filter="jenis", filter_id=105, year=2026)], fetch=fake_fetch
+        )
+        page_one_ids = {r.bpk_id for r in parse_list_page(page_one)}
+        page_two_ids = {r.bpk_id for r in parse_list_page(page_two)}
+        self.assertTrue(page_one_ids & {r.bpk_id for r in results})
+        self.assertTrue(page_two_ids & {r.bpk_id for r in results})
+
+    def test_unreachable_is_not_also_reported_as_empty_result(self):
+        def boom(url):
+            raise OSError("connection reset")
+
+        _, errors = fetch_all([Query(filter="jenis", filter_id=105, year=2026)], fetch=boom)
+        self.assertFalse(any(e.reason == "empty_result" for e in errors))
 ```
 
 - [ ] **Step 3: Run the test to verify it fails**
@@ -786,7 +939,22 @@ def build_queries(years: list[int]) -> list[Query]:
     return queries
 
 
+_REQUEST_LOCK = threading.Lock()
+_LAST_REQUEST_AT = 0.0
+
+
+def _throttle() -> None:
+    """Keep a global minimum interval between requests to the government site."""
+    global _LAST_REQUEST_AT
+    with _REQUEST_LOCK:
+        wait = REQUEST_DELAY - (time.monotonic() - _LAST_REQUEST_AT)
+        if wait > 0:
+            time.sleep(wait)
+        _LAST_REQUEST_AT = time.monotonic()
+
+
 def http_get(url: str) -> str:
+    _throttle()
     request = urllib.request.Request(
         url,
         headers={"User-Agent": USER_AGENT, "Accept-Language": "id-ID,id;q=0.9"},
@@ -801,18 +969,77 @@ def _query_label(query: Query) -> str:
     return f"{query.filter}={query.filter_id}&tahun={query.year}"
 
 
-def _run_query(query: Query, fetch) -> list[Reg]:
-    url = f"{BPK_SEARCH}?" + urllib.parse.urlencode(
-        {query.filter: query.filter_id, "tahun": query.year}
-    )
-    regs = parse_list_page(fetch(url))
-    for reg in regs:
-        if reg.domain_hint is None:
-            reg.domain_hint = query.domain_hint
-    return regs
+def parse_last_page(doc: str) -> int:
+    """Highest page number in the BPK pagination links. 1 when there is none.
+
+    BPK paginates with `p` (`&p=2`); `page` is a different parameter and does
+    not control page size. Without following `p` the collector silently sees
+    only the first 10 results of each filter.
+    """
+    pages = [int(number) for number in re.findall(r"(?:\?|&amp;|&)p=(\d+)", doc)]
+    return max(pages) if pages else 1
 
 
-def fetch_all(queries: list[Query], fetch=None):
+def _run_query(query: Query, fetch) -> tuple[list[Reg], list[FetchError]]:
+    """Fetch every page of one query. Returns (rows, errors).
+
+    A page that fails does not discard the rows already parsed: the query is
+    reported as incomplete with the failing page named, and truncation at the
+    page cap is reported rather than silently returning a short list.
+    """
+    regs: list[Reg] = []
+    errors: list[FetchError] = []
+    last_page = 1
+    pages_fetched = 0
+    for page in range(1, MAX_PAGES_PER_QUERY + 1):
+        url = f"{BPK_SEARCH}?" + urllib.parse.urlencode(
+            {query.filter: query.filter_id, "tahun": query.year, "p": page}
+        )
+        try:
+            doc = fetch(url)
+        except Exception as exc:
+            errors.append(
+                FetchError(
+                    source=f"{_query_label(query)} p={page}",
+                    reason="unreachable",
+                    detail=f"{type(exc).__name__}: {exc}",
+                )
+            )
+            break
+        try:
+            page_regs = parse_list_page(doc)
+        except Exception as exc:
+            errors.append(
+                FetchError(
+                    source=f"{_query_label(query)} p={page}",
+                    reason="parse_error",
+                    detail=f"{type(exc).__name__}: {exc}",
+                )
+            )
+            break
+        for reg in page_regs:
+            if reg.domain_hint is None:
+                reg.domain_hint = query.domain_hint
+        regs.extend(page_regs)
+        pages_fetched = page
+        last_page = max(last_page, parse_last_page(doc))
+        if page >= last_page:
+            break
+    if last_page > MAX_PAGES_PER_QUERY:
+        errors.append(
+            FetchError(
+                source=_query_label(query),
+                reason="truncated",
+                detail=(
+                    f"result set has {last_page} pages; only the first "
+                    f"{pages_fetched} were read"
+                ),
+            )
+        )
+    return regs, errors
+
+
+def fetch_all(queries: list[Query], fetch=None) -> tuple[list[Reg], list[FetchError]]:
     """Run every query concurrently. Returns (regs, errors). Never raises."""
     fetch = fetch or http_get
     results: list[Reg] = []
@@ -822,7 +1049,7 @@ def fetch_all(queries: list[Query], fetch=None):
         for future in as_completed(futures):
             query = futures[future]
             try:
-                results.extend(future.result())
+                page_regs, page_errors = future.result()
             except Exception as exc:
                 errors.append(
                     FetchError(
@@ -831,7 +1058,12 @@ def fetch_all(queries: list[Query], fetch=None):
                         detail=f"{type(exc).__name__}: {exc}",
                     )
                 )
-    if not results:
+                continue
+            results.extend(page_regs)
+            errors.extend(page_errors)
+    if queries and not results and not any(
+        error.reason in ("unreachable", "parse_error") for error in errors
+    ):
         errors.append(
             FetchError(
                 source="bpk",
@@ -846,6 +1078,12 @@ def fetch_all(queries: list[Query], fetch=None):
 
 
 def fetch_detail(url: str, fetch=None) -> DetailDates:
+    """Fetch and parse one detail page.
+
+    A BPK template change makes every date come back None rather than
+    raising, so the caller must treat an all-None result as a parse
+    failure, not as data.
+    """
     fetch = fetch or http_get
     return parse_detail_page(fetch(url))
 ```
@@ -948,6 +1186,16 @@ class TestDiff(unittest.TestCase):
         _, due_again = diff(results, state, date(2026, 9, 11))
         self.assertEqual(due_again, [])
 
+    def test_a_revised_effective_date_is_persisted(self):
+        state = {
+            "version": 1, "last_run": None,
+            "seen": {"1": {"title": "t", "kind": "k", "status": "",
+                           "effective_date": "2026-04-06", "notified_windows": []}},
+        }
+        apply_state(state, [_make_reg("1", effective="2026-05-16")], [], date(2026, 2, 20))
+        self.assertEqual(state["seen"]["1"]["effective_date"], "2026-05-16")
+        self.assertEqual(state["seen"]["1"]["notified_windows"], [])
+
     def test_known_item_absent_from_results_still_gets_its_countdown(self):
         state = {
             "version": 1,
@@ -999,21 +1247,46 @@ Then append the implementation:
 # --------------------------------------------------------------------------
 
 
+def _quarantine(file_path: Path) -> None:
+    """Move an unusable state file aside, never overwriting an earlier one."""
+    target = file_path.with_name(file_path.name + ".corrupt")
+    index = 1
+    while target.exists():
+        target = file_path.with_name(f"{file_path.name}.corrupt.{index}")
+        index += 1
+    try:
+        file_path.replace(target)
+    except OSError:
+        pass
+
+
 def load_state(path) -> dict:
-    """Read state; a missing or corrupt file yields a fresh empty state."""
+    """Read state; a missing or unusable file yields a fresh empty state.
+
+    An unusable file is renamed aside rather than deleted, so the next save
+    cannot silently destroy the history it held.
+    """
     file_path = Path(path)
     empty = {"version": 1, "last_run": None, "seen": {}}
     if not file_path.exists():
         return empty
     try:
         data = json.loads(file_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+    except (ValueError, OSError):
+        _quarantine(file_path)
         return empty
     if not isinstance(data, dict):
+        _quarantine(file_path)
         return empty
     data.setdefault("version", 1)
     data.setdefault("last_run", None)
-    data.setdefault("seen", {})
+    seen = data.get("seen")
+    if not isinstance(seen, dict):
+        _quarantine(file_path)
+        return empty
+    data["seen"] = {
+        bpk_id: meta for bpk_id, meta in seen.items() if isinstance(meta, dict)
+    }
     return data
 
 
@@ -1031,7 +1304,7 @@ def days_until(effective: str | None, today: date) -> int | None:
         return None
     try:
         target = date.fromisoformat(effective)
-    except ValueError:
+    except (ValueError, TypeError):
         return None
     return (target - today).days
 
@@ -1062,16 +1335,20 @@ def diff(results: list[Reg], state: dict, today: date):
     titles: dict[str, str] = {
         bpk_id: meta.get("title", "") for bpk_id, meta in seen.items()
     }
+    kinds: dict[str, str] = {
+        bpk_id: meta.get("kind", "") for bpk_id, meta in seen.items()
+    }
     for reg in results:
         if reg.effective_date:
             effective[reg.bpk_id] = reg.effective_date
         titles.setdefault(reg.bpk_id, reg.title)
+        kinds.setdefault(reg.bpk_id, reg.kind)
 
     due_soon: list[dict] = []
     for bpk_id, effective_date in effective.items():
-        meta = seen.get(bpk_id)
-        if not meta:
-            continue
+        # A rule that is not in `seen` yet still counts down: it may have been
+        # discovered too late for the 90-day window.
+        meta = seen.get(bpk_id, {})
         remaining = days_until(effective_date, today)
         fired = due_windows(remaining, set(meta.get("notified_windows", [])))
         if not fired:
@@ -1080,7 +1357,7 @@ def diff(results: list[Reg], state: dict, today: date):
             {
                 "bpk_id": bpk_id,
                 "title": titles.get(bpk_id, ""),
-                "kind": meta.get("kind", ""),
+                "kind": kinds.get(bpk_id, ""),
                 "effective_date": effective_date,
                 "days_until": remaining,
                 "window": fired[-1],
@@ -1105,7 +1382,7 @@ def apply_state(state: dict, results: list[Reg], due_soon: list[dict], today: da
                 "notified_windows": [],
             },
         )
-        if reg.effective_date and not meta.get("effective_date"):
+        if reg.effective_date:
             meta["effective_date"] = reg.effective_date
     for item in due_soon:
         meta = seen.get(item["bpk_id"])
@@ -1116,7 +1393,51 @@ def apply_state(state: dict, results: list[Reg], due_soon: list[dict], today: da
     state["last_run"] = today.isoformat()
 ```
 
-- [ ] **Step 4: Run the test to verify it passes**
+- [ ] **Step 4: Add the state-persistence tests**
+
+Append to `id-hr-regulation-tracker/scripts/test_collect.py`:
+
+```python
+class TestStatePersistence(unittest.TestCase):
+    def test_missing_file_yields_an_empty_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = load_state(Path(tmp) / "nope.json")
+        self.assertEqual(state["seen"], {})
+
+    def test_corrupt_file_is_quarantined_not_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            path.write_bytes(b"ÿþ not json")
+            state = load_state(path)
+            self.assertEqual(state["seen"], {})
+            self.assertFalse(path.exists())
+            self.assertTrue(path.with_name("seen.json.corrupt").exists())
+
+    def test_a_shape_wrong_seen_is_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            path.write_text(json.dumps({"version": 1, "seen": []}), encoding="utf-8")
+            state = load_state(path)
+        self.assertEqual(state["seen"], {})
+
+    def test_save_then_load_round_trips(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            state = {"version": 1, "last_run": None, "seen": {"1": {"title": "t"}}}
+            save_state(path, state)
+            self.assertEqual(load_state(path), state)
+
+    def test_save_state_leaves_no_temp_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            save_state(path, {"version": 1, "last_run": None, "seen": {}})
+            self.assertFalse(path.with_name("seen.json.tmp").exists())
+```
+
+The test file needs `import json`, `import tempfile`, and `load_state` / `save_state` imported
+from `collect`. Add them following the file's existing import style.
+
+- [ ] **Step 5: Run the test to verify it passes**
 
 ```bash
 cd "D:/Kevin/Claude Skills/kd-claude-skills/id-hr-regulation-tracker"
@@ -1125,7 +1446,7 @@ python scripts/test_collect.py -v
 
 Expected: all tests report `ok`.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
 cd "D:/Kevin/Claude Skills/kd-claude-skills"
@@ -1228,6 +1549,7 @@ import argparse
 import html as html_lib
 import json
 import re
+import sys
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -1278,6 +1600,12 @@ def reg_payload(reg: Reg, today: date) -> dict:
 
 
 def main(argv=None, fetch=None, detail_fetch=None) -> int:
+    """Run the collector and print the JSON payload.
+
+    `fetch` and `detail_fetch` are fetch callables returning page HTML, the
+    same seam `fetch_all` and `fetch_detail` use, so a test can drive the
+    whole pipeline without the network.
+    """
     parser = argparse.ArgumentParser(
         description="Collect Indonesian HR / payroll / attendance regulation updates."
     )
@@ -1287,12 +1615,20 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
     args = parser.parse_args(argv)
 
     today = date.today()
-    if args.years.strip():
-        years = [int(part) for part in args.years.split(",") if part.strip()]
-    else:
+    years = []
+    for part in args.years.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            years.append(int(part))
+        except ValueError:
+            parser.error(f"--years expects comma-separated integers, got {part!r}")
+    if not years:
         years = [today.year, today.year - 1]
 
     state = load_state(args.state)
+    first_run = not state.get("seen")
     queries = build_queries(years)
     raw_results, errors = fetch_all(queries, fetch=fetch)
     unique_results = dedupe(raw_results)
@@ -1301,36 +1637,59 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
     known_ids = set(state.get("seen", {}))
     new_ids = {reg.bpk_id for reg in scoped} - known_ids
     if not args.no_detail:
-        detail_fetch = detail_fetch or fetch_detail
-        for reg in scoped:
-            if reg.bpk_id not in new_ids:
-                continue
-            try:
-                dates = detail_fetch(reg.url)
-            except Exception:
-                continue
-            reg.enacted_date = dates.enacted
-            reg.promulgated_date = dates.promulgated
-            reg.effective_date = dates.effective
+        pending = [
+            reg for reg in scoped
+            if reg.bpk_id in new_ids
+            or not state["seen"].get(reg.bpk_id, {}).get("effective_date")
+        ]
+        if pending:
+            with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+                futures = {
+                    pool.submit(fetch_detail, reg.url, detail_fetch): reg
+                    for reg in pending
+                }
+                for future in as_completed(futures):
+                    reg = futures[future]
+                    try:
+                        dates = future.result()
+                    except Exception as exc:
+                        errors.append(
+                            FetchError(
+                                source=reg.url,
+                                reason="detail_unreachable",
+                                detail=f"{type(exc).__name__}: {exc}",
+                            )
+                        )
+                        continue
+                    reg.enacted_date = dates.enacted
+                    reg.promulgated_date = dates.promulgated
+                    reg.effective_date = dates.effective
 
     new_items, due_soon = diff(scoped, state, today)
     apply_state(state, scoped, due_soon, today)
-    save_state(args.state, state)
 
     payload = {
         "run_date": today.isoformat(),
+        "first_run": first_run,
         "sources_ok": not errors,
         "errors": [asdict(error) for error in errors],
         "new": [reg_payload(reg, today) for reg in new_items],
         "due_soon": due_soon,
         "stats": {
-            "requests": len(queries),
+            "queries": len(queries),
             "raw_rows": len(raw_results),
             "unique": len(unique_results),
             "in_scope": len(scoped),
         },
     }
+    # A redirected Windows stdout uses the ANSI code page, which mangles the
+    # Indonesian text; force UTF-8 so the payload survives a redirect.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(payload, indent=2, ensure_ascii=False))
+    # Commit state only after the payload has been emitted: a print-time
+    # failure must not leave the run's findings recorded as already reported.
+    save_state(args.state, state)
     return 0
 
 
@@ -1338,7 +1697,24 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
-- [ ] **Step 4: Run the test to verify it passes**
+> **Correction applied while building this task (2026-12-09).** The snippet
+> above differs from the plan's first draft in two places, both required for
+> it to work:
+>
+> 1. `detail_fetch` is a **fetch callable returning page HTML**, the same
+>    seam as `fetch` - not a callable returning `DetailDates`. The plan's own
+>    test injects `detail_fetch=fake_fetch`, which returns the detail page
+>    HTML, so `main` parses it through the existing `fetch_detail(url,
+>    fetch=...)` helper. This also makes the end-to-end test exercise the
+>    real detail parser instead of skipping it.
+> 2. stdout is forced to UTF-8 before printing. A redirected Windows stdout
+>    uses the ANSI code page, which mangles the Indonesian text; without this
+>    the payload cannot be read back as UTF-8.
+>
+> The two `TestEndToEnd` cases and every other name in this task are
+> unchanged.
+
+- [ ] **Step 5: Run the test to verify it passes**
 
 ```bash
 cd "D:/Kevin/Claude Skills/kd-claude-skills/id-hr-regulation-tracker"
@@ -1672,8 +2048,8 @@ list of clients - the scope is fixed by `references/scope.md`.
 python scripts/collect.py
 ```
 
-Read the JSON it prints. Keys: `run_date`, `sources_ok`, `errors`, `new`,
-`due_soon`, `stats`.
+Read the JSON it prints. Keys: `run_date`, `first_run`, `sources_ok`, `errors`,
+`new`, `due_soon`, `stats`.
 
 **If `sources_ok` is false**, read `errors` and state plainly in the digest
 which source failed and why. Never present "the source was down" as "no new
@@ -1740,6 +2116,12 @@ then unconfirmed signals.
 `due_soon` entries carry `days_until` and `window` - put `window: "90"`
 entries in the 30-90 section, and call out `window: "30"` and `window: "7"`
 entries explicitly as urgent.
+
+**If `first_run` is true**, this is the initial backfill: every regulation
+ever published is "new", which is hundreds of items and useless as a digest.
+Report only the entries whose `status` is `belum_berlaku` (not yet in force),
+under a "perluDipantau / worth watching" heading, and say plainly that this
+was the initial backfill so the reader knows the rest was seeded silently.
 
 If there is genuinely nothing new, say so plainly in one line - and still
 state the run date and that the sources were reachable.

@@ -42,7 +42,7 @@ Current behaviour: manual searching across government portals, discovered days-t
 - Regional: Perda, Pergub, Perbup, Perwali, Qanun, Perdasus
 - ASN / civil-service specific (BKN, SKBKN)
 - Sector-specific (OJK banking, mining, plantation, forestry)
-- Mahmakah Agung decisions — court rulings on disputes are not instruments you implement, and they arrive with no "effective date" for a countdown. Revisit only if the user asks for dispute-risk tracking.
+- Mahkamah Agung decisions — court rulings on disputes are not instruments you implement, and they arrive with no "effective date" for a countdown. Revisit only if the user asks for dispute-risk tracking.
 - Rumoured or unpublished changes — quarantined into an "unconfirmed signals" section, never presented as fact
 
 ---
@@ -178,7 +178,7 @@ Types, all small dataclasses:
 | 1. Load state | Missing file → empty state; first run reports everything |
 | 2. Fetch | ~12 BPK queries × 2 years, via stdlib `concurrent.futures.ThreadPoolExecutor`, 8 workers → ~10s wall vs ~60s serial |
 | 3. Parse | Rows → `Reg` |
-| 4. Scope filter | Drop regional / ASN / sector-specific — by matching `Reg.kind` against an exclusion list held as a constant in `collect.py` |
+| 4. Scope filter | Drop regional / ASN rules — by matching `Reg.kind` against an exclusion list held as a constant in `collect.py`. Sector-specific rules are **not** filtered here: whether one binds a given customer needs interpretation, so it is a P1 judgement |
 | 5. Diff | `new` = unseen `bpk_id`; `due_soon` = effective date inside a 90/30/7-day window **and that window not yet fired for this item** |
 | 6. Enrich | For `new` items only, fetch Details → absolute `effective_date`, `promulgated_date`, `enacted_date` |
 | 7. Persist | Write `state/seen.json` — **additive only** |
@@ -202,7 +202,7 @@ Enrichment is bounded: Details pages are fetched for new items, never for the fu
              "domain_hint": "core-hr", "source": "bpk" } ],
   "due_soon": [ { "bpk_id": "353722", "effective_date": "2026-10-07",
                   "days_until": 10, "window": "30", "...": "..." } ],
-  "stats": { "requests": 24, "raw_rows": 140, "unique": 61, "in_scope": 34 }
+  "stats": { "queries": 24, "raw_rows": 140, "unique": 61, "in_scope": 34 }
 }
 ```
 
@@ -236,13 +236,15 @@ Enrichment is bounded: Details pages are fetched for new items, never for the fu
 
 ## 8. Error handling
 
-Three failure modes, each with an explicit detection and response — the goal is that "no new regulations" is never confused with "the source was down."
+Five failure modes, each with an explicit detection and response — the goal is that "no new regulations" is never confused with "the source was down."
 
 | Failure | Detection | Behaviour |
 |---|---|---|
 | Source unreachable | HTTP error / timeout | Recorded as `fetch_error` (`unreachable`); state not advanced for that source; surfaced prominently in the digest |
 | Site redesigned — parser silently returns 0 rows | HTTP 200 but 0 rows where rows are expected | Treated as `fetch_error` (`empty_result`), **not** as "no new regulations" |
 | Field-level parse breakage | Field validation | Item retained with the affected field nulled; never silently dropped |
+| Result set deeper than the page cap | `parse_last_page` reports more pages than were read | Recorded as `fetch_error` (`truncated`); the filter is not reported as "no new regulations" |
+| One page of a multi-page query fails | The fetch raises for that page | Pages already parsed are kept; the failure is reported with the failing page named |
 
 Additional rules:
 
