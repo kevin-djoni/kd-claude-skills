@@ -14,17 +14,24 @@ reading regulations yourself - run the collector and work from its output.
 
 **Working directory:** run the commands below from the skill directory — the
 folder that contains this `SKILL.md`. Every path in this file is relative to
-it, so the skill works from wherever it is installed.
+it, so the skill works from wherever it is installed. The P5 commit step is
+the exception: its two report paths are written as absolute paths built from
+the skill directory, because `git -C` resolves a pathspec against the
+repository, not against the skill directory.
 
-**Repository root:** the P5 commit step needs it. It is resolved in this
-order:
+**Repository root:** the P5 commit step needs it. `scripts/paths.py` resolves
+it in this order:
 
 1. `KD_SKILLS_ROOT` — an environment variable holding the absolute path to
    the repository root.
 2. `config.json` in the skill directory — `{"repo_root": "/path/to/repo"}`.
-3. The nearest ancestor of the skill directory that contains a `.git`
-   directory — the usual case when the skill is a clone or a junction
-   inside the repository.
+3. The nearest ancestor of the skill directory that holds a `.git` entry — a
+   directory for a clone, a file for a worktree or a submodule.
+4. The nearest ancestor of the current working directory that holds one.
+5. Nothing found — the skill is not in a repository on this device.
+
+Steps 3 and 4 give the same answer when the commands run from the skill
+directory, as they are told to.
 
 Print the resolved value with:
 
@@ -32,12 +39,15 @@ Print the resolved value with:
 REPO_ROOT="$(python3 scripts/paths.py repo-root || true)"
 ```
 
-If it is empty, there is no repository on this device: write and render the
-digest as usual, and skip the commit in P5 with a plain note that the digest
-was written but not committed.
+Three outcomes, and the same rule for each:
 
-If it is set but the directory does not exist, the configured path is wrong:
-skip the commit, say plainly that the configured path does not exist, and
+- `REPO_ROOT` is empty — there is no repository on this device.
+- `REPO_ROOT` is set but `[ -d "$REPO_ROOT" ]` is false — the configured path
+  does not exist.
+- `REPO_ROOT` is set and exists, but the skill directory is not inside it —
+  the reports are not in the repository, so there is nothing to commit.
+
+In every case: skip the commit, say plainly which of the three it is, and
 still write and render the digest. The digest is the product; the commit is
 the audit trail.
 
@@ -398,29 +408,59 @@ state the run date and that the sources were reachable.
    The renderer uses whichever of Chrome or Edge is installed - there is
    nothing to install and no LaTeX. If neither is found it says so and the
    `.md` still stands on its own.
-3. Commit the report so the digest history lives in the public repo - **but
+3. Commit the report so the digest history lives in the repository - **but
    only when the user asks for it.** Do not commit or push on your own
-   initiative:
+   initiative. Resolve the repository root in the same shell as the commit:
 
    ```bash
    REPO_ROOT="$(python3 scripts/paths.py repo-root || true)"
-   git -C "$REPO_ROOT" add id-hr-regulation-tracker/reports/YYYY-MM-DD.md id-hr-regulation-tracker/reports/YYYY-MM-DD.pdf
+   ```
+
+   Before committing, check that the reports are inside the repository.
+   `[ -d "$REPO_ROOT" ]` must be true, and the skill directory must be
+   inside the repository:
+
+   ```bash
+   git rev-parse --show-toplevel
+   git -C "$REPO_ROOT" rev-parse --show-toplevel
+   ```
+
+   Both must print the same path. The first runs from the skill directory;
+   if it fails, the skill directory is not in a repository at all. Then
+   commit:
+
+   ```bash
+   git -C "$REPO_ROOT" add -- "$(pwd)/reports/YYYY-MM-DD.md" "$(pwd)/reports/YYYY-MM-DD.pdf"
    git -C "$REPO_ROOT" commit -m "docs(regulation-tracker): digest YYYY-MM-DD"
    ```
 
-   Resolve `REPO_ROOT` in the same shell as the commit, then run the two git
-   commands only when it is not empty. The two report paths are relative to
-   the repository root, not to the skill directory. The repo is the audit
-   trail of what was tracked and when. Without the commit the working tree
-   stays dirty and the history is lost on the next clone - so say that the
-   report is written and uncommitted, and let the user decide when to
-   commit it.
+   The two report paths are absolute and built from the skill directory:
+   `$(pwd)` is the skill directory, because the commands run from it.
+   Building them from `$(pwd)` is what makes the commit work in a clone, in
+   a worktree, in a nested `skills/id-hr-regulation-tracker`, and in a copy
+   of the skill that lives elsewhere inside the repository.
 
-   If `REPO_ROOT` is empty, skip the commit and note that the digest was
-   written but not committed. If it names a directory that does not exist,
-   skip the commit and say plainly that the configured path does not exist.
-   Either way the digest is still written and rendered - the digest is the
-   product; the commit is the audit trail.
+   If the PDF was not produced - the renderer says so when it finds neither
+   Chrome nor Edge - add the `.md` on its own: `git add` fails when one of
+   its pathspecs matches no file.
+
+   The repository is the audit trail of what was tracked and when. Without
+   the commit the working tree stays dirty and the history is lost on the
+   next clone - so say that the report is written and uncommitted, and let
+   the user decide when to commit it.
+
+   Three outcomes, and the same rule for each:
+
+   - `REPO_ROOT` is empty — there is no repository on this device.
+   - `REPO_ROOT` is set but `[ -d "$REPO_ROOT" ]` is false — the configured
+     path does not exist.
+   - `REPO_ROOT` is set and exists, but the skill directory is not inside
+     it — the reports are not in the repository, so there is nothing to
+     commit.
+
+   In every case: skip the commit, say plainly which of the three it is, and
+   still write and render the digest. The digest is the product; the commit
+   is the audit trail.
 4. If **any** entry is MATERIAL, send a `PushNotification` with one line
    naming the count and the most urgent deadline. Keep it under 200
    characters.
