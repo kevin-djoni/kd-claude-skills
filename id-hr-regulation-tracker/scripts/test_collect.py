@@ -284,7 +284,7 @@ class TestFetchAll(unittest.TestCase):
 
 from datetime import date  # noqa: E402
 
-from collect import apply_state, days_until, diff, due_windows  # noqa: E402
+from collect import apply_state, days_until, diff, due_windows, reg_payload  # noqa: E402
 
 
 def _make_reg(bpk_id: str, effective: str | None = None) -> Reg:
@@ -543,6 +543,28 @@ class TestEndToEnd(unittest.TestCase):
 
         self.assertGreater(first_run_calls, 0)
         self.assertEqual(len(detail_calls), first_run_calls)
+
+
+class TestRegPayloadStatus(unittest.TestCase):
+    def _reg(self, effective):
+        from collect import Reg
+        return Reg(
+            bpk_id="1", url="https://example.test/1", kind="Peraturan Menteri Ketenagakerjaan",
+            number="12", year="2026", title="t", abstract="", status_text="Berlaku",
+            category="", status_reg="", effective_date=effective,
+        )
+
+    def test_a_future_date_is_not_yet_in_force(self):
+        payload = reg_payload(self._reg("2027-01-06"), date(2026, 12, 9))
+        self.assertEqual(payload["status"], "belum_berlaku")
+
+    def test_a_past_date_is_in_force(self):
+        payload = reg_payload(self._reg("2026-08-27"), date(2026, 12, 9))
+        self.assertEqual(payload["status"], "berlaku")
+
+    def test_a_missing_date_is_unknown(self):
+        payload = reg_payload(self._reg(None), date(2026, 12, 9))
+        self.assertEqual(payload["status"], "unknown")
 
 
 if __name__ == "__main__":
