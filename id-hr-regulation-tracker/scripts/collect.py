@@ -439,20 +439,34 @@ def fetch_detail(url: str, fetch=None) -> DetailDates:
 
 
 def load_state(path) -> dict:
-    """Read state; a missing or corrupt file yields a fresh empty state."""
+    """Read state; a missing or corrupt file yields a fresh empty state.
+
+    A corrupt file is renamed aside rather than deleted, so the next save
+    cannot silently destroy the history it held.
+    """
     file_path = Path(path)
     empty = {"version": 1, "last_run": None, "seen": {}}
     if not file_path.exists():
         return empty
     try:
         data = json.loads(file_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+    except (ValueError, OSError):
+        try:
+            file_path.replace(file_path.with_name(file_path.name + ".corrupt"))
+        except OSError:
+            pass
         return empty
     if not isinstance(data, dict):
         return empty
     data.setdefault("version", 1)
     data.setdefault("last_run", None)
-    data.setdefault("seen", {})
+    seen = data.get("seen")
+    if not isinstance(seen, dict):
+        data["seen"] = {}
+    else:
+        data["seen"] = {
+            bpk_id: meta for bpk_id, meta in seen.items() if isinstance(meta, dict)
+        }
     return data
 
 
@@ -470,7 +484,7 @@ def days_until(effective: str | None, today: date) -> int | None:
         return None
     try:
         target = date.fromisoformat(effective)
-    except ValueError:
+    except (ValueError, TypeError):
         return None
     return (target - today).days
 
@@ -548,7 +562,7 @@ def apply_state(state: dict, results: list[Reg], due_soon: list[dict], today: da
                 "notified_windows": [],
             },
         )
-        if reg.effective_date and not meta.get("effective_date"):
+        if reg.effective_date:
             meta["effective_date"] = reg.effective_date
     for item in due_soon:
         meta = seen.get(item["bpk_id"])

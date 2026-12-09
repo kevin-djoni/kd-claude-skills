@@ -1,5 +1,7 @@
 """Offline tests for collect.py. Never touches the network."""
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -7,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from collect import Reg, dedupe, parse_kind_number_year, parse_list_page  # noqa: E402
 from collect import parse_detail_page, parse_indonesian_date  # noqa: E402
+from collect import load_state, save_state  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -332,6 +335,16 @@ class TestDiff(unittest.TestCase):
         _, due_again = diff(results, state, date(2026, 9, 11))
         self.assertEqual(due_again, [])
 
+    def test_a_revised_effective_date_is_persisted(self):
+        state = {
+            "version": 1, "last_run": None,
+            "seen": {"1": {"title": "t", "kind": "k", "status": "",
+                           "effective_date": "2026-04-06", "notified_windows": []}},
+        }
+        apply_state(state, [_make_reg("1", effective="2026-05-16")], [], date(2026, 2, 20))
+        self.assertEqual(state["seen"]["1"]["effective_date"], "2026-05-16")
+        self.assertEqual(state["seen"]["1"]["notified_windows"], [])
+
     def test_known_item_absent_from_results_still_gets_its_countdown(self):
         state = {
             "version": 1,
@@ -346,6 +359,42 @@ class TestDiff(unittest.TestCase):
         _, due = diff([], state, date(2026, 9, 10))
         self.assertEqual(len(due), 1)
         self.assertEqual(due[0]["bpk_id"], "333")
+
+
+class TestStatePersistence(unittest.TestCase):
+    def test_missing_file_yields_an_empty_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = load_state(Path(tmp) / "nope.json")
+        self.assertEqual(state["seen"], {})
+
+    def test_corrupt_file_is_quarantined_not_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            path.write_bytes(b"\xff\xfe not json")
+            state = load_state(path)
+            self.assertEqual(state["seen"], {})
+            self.assertFalse(path.exists())
+            self.assertTrue(path.with_name("seen.json.corrupt").exists())
+
+    def test_a_shape_wrong_seen_is_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            path.write_text(json.dumps({"version": 1, "seen": []}), encoding="utf-8")
+            state = load_state(path)
+        self.assertEqual(state["seen"], {})
+
+    def test_save_then_load_round_trips(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            state = {"version": 1, "last_run": None, "seen": {"1": {"title": "t"}}}
+            save_state(path, state)
+            self.assertEqual(load_state(path), state)
+
+    def test_save_state_leaves_no_temp_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            save_state(path, {"version": 1, "last_run": None, "seen": {}})
+            self.assertFalse(path.with_name("seen.json.tmp").exists())
 
 
 if __name__ == "__main__":
