@@ -1723,10 +1723,20 @@ state the run date and that the sources were reachable.
 
 1. Write the full digest to `reports/YYYY-MM-DD.md` (Indonesian section
    first, then English). Create `reports/` if needed.
-2. If **any** entry is MATERIAL, send a `PushNotification` with one line
+2. Commit the report so the digest history lives in the public repo:
+
+   ```bash
+   git add id-hr-regulation-tracker/reports/YYYY-MM-DD.md
+   git commit -m "docs(regulation-tracker): digest YYYY-MM-DD"
+   ```
+
+   The repo is the audit trail of what was tracked and when. Without this
+   commit the daily run leaves the working tree dirty and the history is
+   lost on the next clone.
+3. If **any** entry is MATERIAL, send a `PushNotification` with one line
    naming the count and the most urgent deadline. Keep it under 200
    characters.
-3. If nothing is material, do not notify. Still write the report.
+4. If nothing is material, do not notify. Still write and commit the report.
 
 ## Schedule
 
@@ -1846,7 +1856,23 @@ durable: true
 prompt: "Run the id-hr-regulation-tracker skill: collect new Indonesian HR regulations, triage them, write the bilingual digest to reports/YYYY-MM-DD.md, and notify only if a material item was found."
 ```
 
-Confirm with `CronList`. The job is created in the current session and persisted to `.claude/scheduled_tasks.json`.
+Confirm with `CronList`.
+
+**Known limitation, verified 2026-12-09:** passing `durable: true` does **not**
+persist the job in this build - `CronList` reports `[session-only]` and
+`~/.claude/scheduled_tasks.json` is never written. The job therefore dies when
+Claude Code exits and auto-expires after 7 days. Re-create it each session,
+or use Windows Task Scheduler for a genuinely unattended daily run.
+
+**Windows Task Scheduler alternative** (fires with Claude Code closed):
+
+```bash
+# Create a daily 06:07 task that runs the collector and writes the raw payload.
+schtasks /Create /TN "kd-regulation-tracker" /SC DAILY /ST 06:07   /TR "cmd /c cd /d \"D:\Kevin\Claude Skills\kd-claude-skills\id-hr-regulation-tracker\" && python scripts\collect.py > state\last-run.json" /F
+```
+
+That covers collection only - the digest and the notification still need a
+Claude session. Treat it as the v2 upgrade, not part of v1.
 
 - [ ] **Step 5: Keep the reports directory in the tree**
 
