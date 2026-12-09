@@ -218,6 +218,7 @@ BPK_DETAIL = f"{BPK_BASE}/Details"
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) kd-claude-skills/1.0"
 HTTP_TIMEOUT = 30
 MAX_WORKERS = 8
+MAX_PAGES_PER_QUERY = 10
 COUNTDOWN_WINDOWS = (90, 30, 7)
 
 
@@ -815,6 +816,25 @@ class TestFetchAll(unittest.TestCase):
         )
         self.assertGreaterEqual(len(results), 5)
         self.assertEqual(errors, [])
+
+    def test_follows_pagination_to_the_last_page(self):
+        doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        requested = []
+
+        def fake_fetch(url):
+            requested.append(url)
+            return doc
+
+        fetch_all([Query(filter="jenis", filter_id=105, year=2026)], fetch=fake_fetch)
+        self.assertGreaterEqual(len(requested), 2)
+        self.assertTrue(any("p=2" in url for url in requested))
+
+    def test_unreachable_is_not_also_reported_as_empty_result(self):
+        def boom(url):
+            raise OSError("connection reset")
+
+        _, errors = fetch_all([Query(filter="jenis", filter_id=105, year=2026)], fetch=boom)
+        self.assertFalse(any(e.reason == "empty_result" for e in errors))
 ```
 
 - [ ] **Step 3: Run the test to verify it fails**
@@ -864,18 +884,35 @@ def _query_label(query: Query) -> str:
     return f"{query.filter}={query.filter_id}&tahun={query.year}"
 
 
+def parse_last_page(doc: str) -> int:
+    """Highest page number in the BPK pagination links. 1 when there is none.
+
+    BPK paginates with `p` (`&p=2`); `page` is a different parameter and does
+    not control page size. Without following `p` the collector silently sees
+    only the first 10 results of each filter.
+    """
+    pages = [int(number) for number in re.findall(r"&amp;p=(\d+)", doc)]
+    return max(pages) if pages else 1
+
+
 def _run_query(query: Query, fetch) -> list[Reg]:
-    url = f"{BPK_SEARCH}?" + urllib.parse.urlencode(
-        {query.filter: query.filter_id, "tahun": query.year}
-    )
-    regs = parse_list_page(fetch(url))
-    for reg in regs:
-        if reg.domain_hint is None:
-            reg.domain_hint = query.domain_hint
+    regs: list[Reg] = []
+    for page in range(1, MAX_PAGES_PER_QUERY + 1):
+        url = f"{BPK_SEARCH}?" + urllib.parse.urlencode(
+            {query.filter: query.filter_id, "tahun": query.year, "p": page}
+        )
+        doc = fetch(url)
+        page_regs = parse_list_page(doc)
+        for reg in page_regs:
+            if reg.domain_hint is None:
+                reg.domain_hint = query.domain_hint
+        regs.extend(page_regs)
+        if page >= parse_last_page(doc):
+            break
     return regs
 
 
-def fetch_all(queries: list[Query], fetch=None):
+def fetch_all(queries: list[Query], fetch=None) -> tuple[list[Reg], list[FetchError]]:
     """Run every query concurrently. Returns (regs, errors). Never raises."""
     fetch = fetch or http_get
     results: list[Reg] = []
@@ -894,7 +931,7 @@ def fetch_all(queries: list[Query], fetch=None):
                         detail=f"{type(exc).__name__}: {exc}",
                     )
                 )
-    if not results:
+    if not results and not any(error.reason == "unreachable" for error in errors):
         errors.append(
             FetchError(
                 source="bpk",
