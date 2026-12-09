@@ -202,7 +202,7 @@ Enrichment is bounded: Details pages are fetched for new items, never for the fu
              "domain_hint": "core-hr", "source": "bpk" } ],
   "due_soon": [ { "bpk_id": "353722", "effective_date": "2026-10-07",
                   "days_until": 10, "window": "30", "...": "..." } ],
-  "stats": { "requests": 24, "raw_rows": 140, "unique": 61, "in_scope": 34 }
+  "stats": { "queries": 24, "raw_rows": 140, "unique": 61, "in_scope": 34 }
 }
 ```
 

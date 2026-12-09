@@ -219,7 +219,7 @@ USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) kd-claude-skills/1.0"
 HTTP_TIMEOUT = 30
 MAX_WORKERS = 8
 MAX_PAGES_PER_QUERY = 120
-REQUEST_DELAY = 0.2
+REQUEST_DELAY = 0.05
 COUNTDOWN_WINDOWS = (90, 30, 7)
 
 
@@ -265,6 +265,7 @@ class DetailDates:
 class FetchError:
     source: str
     reason: str            # "unreachable" | "empty_result" | "parse_error" | "truncated"
+                          # | "detail_unreachable"
     detail: str
 
 
@@ -761,6 +762,7 @@ from __future__ import annotations
 
 import html as html_lib
 import re
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -911,8 +913,22 @@ def build_queries(years: list[int]) -> list[Query]:
     return queries
 
 
+_REQUEST_LOCK = threading.Lock()
+_LAST_REQUEST_AT = 0.0
+
+
+def _throttle() -> None:
+    """Keep a global minimum interval between requests to the government site."""
+    global _LAST_REQUEST_AT
+    with _REQUEST_LOCK:
+        wait = REQUEST_DELAY - (time.monotonic() - _LAST_REQUEST_AT)
+        if wait > 0:
+            time.sleep(wait)
+        _LAST_REQUEST_AT = time.monotonic()
+
+
 def http_get(url: str) -> str:
-    time.sleep(REQUEST_DELAY)
+    _throttle()
     request = urllib.request.Request(
         url,
         headers={"User-Agent": USER_AGENT, "Accept-Language": "id-ID,id;q=0.9"},
@@ -1573,7 +1589,15 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
     args = parser.parse_args(argv)
 
     today = date.today()
-    years = [int(part) for part in args.years.split(",") if part.strip()]
+    years = []
+    for part in args.years.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            years.append(int(part))
+        except ValueError:
+            parser.error(f"--years expects comma-separated integers, got {part!r}")
     if not years:
         years = [today.year, today.year - 1]
 
@@ -1587,7 +1611,11 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
     known_ids = set(state.get("seen", {}))
     new_ids = {reg.bpk_id for reg in scoped} - known_ids
     if not args.no_detail:
-        pending = [reg for reg in scoped if reg.bpk_id in new_ids]
+        pending = [
+            reg for reg in scoped
+            if reg.bpk_id in new_ids
+            or not state["seen"].get(reg.bpk_id, {}).get("effective_date")
+        ]
         if pending:
             with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
                 futures = {
@@ -1598,7 +1626,14 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
                     reg = futures[future]
                     try:
                         dates = future.result()
-                    except Exception:
+                    except Exception as exc:
+                        errors.append(
+                            FetchError(
+                                source=reg.url,
+                                reason="detail_unreachable",
+                                detail=f"{type(exc).__name__}: {exc}",
+                            )
+                        )
                         continue
                     reg.enacted_date = dates.enacted
                     reg.promulgated_date = dates.promulgated
@@ -1606,7 +1641,6 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
 
     new_items, due_soon = diff(scoped, state, today)
     apply_state(state, scoped, due_soon, today)
-    save_state(args.state, state)
 
     payload = {
         "run_date": today.isoformat(),
@@ -1616,7 +1650,7 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
         "new": [reg_payload(reg, today) for reg in new_items],
         "due_soon": due_soon,
         "stats": {
-            "requests": len(queries),
+            "queries": len(queries),
             "raw_rows": len(raw_results),
             "unique": len(unique_results),
             "in_scope": len(scoped),
@@ -1627,6 +1661,9 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(payload, indent=2, ensure_ascii=False))
+    # Commit state only after the payload has been emitted: a print-time
+    # failure must not leave the run's findings recorded as already reported.
+    save_state(args.state, state)
     return 0
 
 
