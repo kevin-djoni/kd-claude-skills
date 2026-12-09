@@ -236,7 +236,7 @@ Enrichment is bounded: Details pages are fetched for new items, never for the fu
 
 ## 8. Error handling
 
-Three failure modes, each with an explicit detection and response — the goal is that "no new regulations" is never confused with "the source was down."
+Five failure modes, each with an explicit detection and response — the goal is that "no new regulations" is never confused with "the source was down."
 
 | Failure | Detection | Behaviour |
 |---|---|---|

@@ -829,6 +829,31 @@ class TestFetchAll(unittest.TestCase):
         self.assertEqual(len(requested), 2)
         self.assertTrue(any("p=2" in url for url in requested))
 
+    def test_a_failing_page_keeps_the_rows_already_parsed(self):
+        page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            if "p=2" in url:
+                raise OSError("connection reset")
+            return page_one
+
+        results, errors = fetch_all(
+            [Query(filter="jenis", filter_id=105, year=2026)], fetch=fake_fetch
+        )
+        page_one_ids = {r.bpk_id for r in parse_list_page(page_one)}
+        self.assertTrue(page_one_ids & {r.bpk_id for r in results})
+        self.assertTrue(any(e.reason == "unreachable" and "p=2" in e.source for e in errors))
+
+    def test_a_result_set_deeper_than_the_cap_is_reported_as_truncated(self):
+        page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        deep = page_one.replace("&amp;p=2", "&amp;p=63")
+
+        _, errors = fetch_all(
+            [Query(filter="jenis", filter_id=105, year=2026)],
+            fetch=lambda url: deep,
+        )
+        self.assertTrue(any(e.reason == "truncated" for e in errors))
+
     def test_accumulates_rows_across_pages(self):
         page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
         page_two = (FIXTURES / "bpk_regional_page.html").read_text(encoding="utf-8", errors="replace")
@@ -920,6 +945,7 @@ def _run_query(query: Query, fetch) -> tuple[list[Reg], list[FetchError]]:
     regs: list[Reg] = []
     errors: list[FetchError] = []
     last_page = 1
+    pages_fetched = 0
     for page in range(1, MAX_PAGES_PER_QUERY + 1):
         url = f"{BPK_SEARCH}?" + urllib.parse.urlencode(
             {query.filter: query.filter_id, "tahun": query.year, "p": page}
@@ -950,7 +976,8 @@ def _run_query(query: Query, fetch) -> tuple[list[Reg], list[FetchError]]:
             if reg.domain_hint is None:
                 reg.domain_hint = query.domain_hint
         regs.extend(page_regs)
-        last_page = parse_last_page(doc)
+        pages_fetched = page
+        last_page = max(last_page, parse_last_page(doc))
         if page >= last_page:
             break
     if last_page > MAX_PAGES_PER_QUERY:
@@ -959,8 +986,8 @@ def _run_query(query: Query, fetch) -> tuple[list[Reg], list[FetchError]]:
                 source=_query_label(query),
                 reason="truncated",
                 detail=(
-                    f"result set has {last_page} pages, only the first "
-                    f"{MAX_PAGES_PER_QUERY} were read"
+                    f"result set has {last_page} pages; only the first "
+                    f"{pages_fetched} were read"
                 ),
             )
         )
@@ -990,7 +1017,7 @@ def fetch_all(queries: list[Query], fetch=None) -> tuple[list[Reg], list[FetchEr
             results.extend(page_regs)
             errors.extend(page_errors)
     if queries and not results and not any(
-        error.reason == "unreachable" for error in errors
+        error.reason in ("unreachable", "parse_error") for error in errors
     ):
         errors.append(
             FetchError(
