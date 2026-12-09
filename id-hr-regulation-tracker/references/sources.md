@@ -6,7 +6,16 @@ by Claude during the skill run.
 ## Tier 1 - BPK (parsed deterministically)
 
 `https://peraturan.bpk.go.id` is the Indonesian legal database of record.
-Search endpoint: `https://peraturan.bpk.go.id/Search?jenis=<id>&tahun=<yy>`
+Search endpoint:
+`https://peraturan.bpk.go.id/Search?jenis=<id>&tahun=<yy>&p=<page>`
+
+`p` is the page parameter (`page` is a different parameter and does not
+control the page size). Without it the collector sees only the first 10
+results of each filter.
+
+The collector labels a query `jenis=<id>&tahun=<yy>` - the same label is the
+`source` of a query-level error and the key of the `query_rows` baseline in
+the state file.
 
 **The filter parameters submit numeric ids, not labels.** Passing a label
 silently ignores the filter and returns generic results - every filter
@@ -42,13 +51,18 @@ source of truth.
 ### Verifying the ids still work
 
 ```bash
-curl -sL -m 30 -A "Mozilla/5.0" "https://peraturan.bpk.go.id/Search?jenis=105&tahun=2026" \
-  | grep -c 'class="card-body p-xl-10 p-8 d-flex"'
+curl -sL -m 30 -A "Mozilla/5.0" "https://peraturan.bpk.go.id/Search?jenis=105&tahun=2026&p=1" \
+  | grep -c '<div class="card-body'
 ```
 
-A count of zero means the markup or the ids changed. Re-extract the current
-label-to-id mapping from the search page's `<select name="jenis">` options -
-the `value` attribute is the id, the option text is the label.
+A count of zero means the markup or the ids changed. Grep for the same marker
+the parser splits on (`<div class="card-body`); the full class list changes
+more often than the tag does, so grepping a longer class string raises a
+false alarm when the styling moved but the rows are still there.
+
+Re-extract the current label-to-id mapping from the search page's
+`<select name="jenis">` options - the `value` attribute is the id, the option
+text is the label.
 
 ## Tier 2 - ministry portals (read by Claude)
 
@@ -84,6 +98,21 @@ surf aimode --timeout 300 "perubahan PHK 2026"
 `surf aimode` is Google AI Mode - no login needed, and it handles Indonesian
 queries well. Do **not** use the built-in `WebSearch` tool: it is flagged as
 unreliable in this library.
+
+> **Broken on this machine (checked 2026-12-09).** `surf aimode --timeout 60
+> "..."` fails with
+> `Error: Failed to create tab: Unknown message type: AIMODE_NEW_TAB`.
+> `surf doctor` still reports every check as PASS - the installed Chrome
+> extension build simply lacks the AIMODE message, so doctor cannot see it.
+> Fall back to `surf gemini` with the same queries:
+>
+> ```bash
+> surf gemini --timeout 300 "peraturan baru ketenagakerjaan 2026"
+> ```
+>
+> `surf gemini` runs without erroring, but it can hand back an empty body -
+> check that there is text before you use it, and say in the digest which
+> tool you used.
 
 BPK lags publication by days to weeks, so this tier exists to catch rules
 that have been announced but not yet indexed. Everything found here goes into

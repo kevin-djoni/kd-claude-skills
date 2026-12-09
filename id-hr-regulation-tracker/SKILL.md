@@ -1,6 +1,6 @@
 ---
 name: id-hr-regulation-tracker
-description: Monitor and analyse new Indonesian central-government regulations that affect Core HR, Payroll, Tax, Time & Attendance and BPJS for private-sector employers. Polls the authoritative BPK legal database, cross-checks the ministry portals, and produces a bilingual Bahasa Indonesia / English digest with materiality verdicts and effective-date countdowns. Use whenever the user asks about Indonesian labour law or payroll and attendance rule changes, new Permenaker / Permenkeu / BPJS regulations, THR, PPh 21, minimum wage, JHT / JKK / JKM, BPJS contribution rates, overtime, working hours, leave, or termination rules - and whenever they ask to "check for new regulations", "track Indonesian HR compliance", "apakah ada peraturan baru", or "cek perubahan regulasi". Always run this skill before answering questions about Indonesian HR compliance deadlines or product impact, because the answer depends on regulations published after any training cutoff.
+description: Monitor and analyse new Indonesian central-government regulations that affect Core HR, Payroll, Tax, Time & Attendance and BPJS for private-sector employers. Polls the authoritative BPK legal database, cross-checks the ministry portals, and produces a bilingual Bahasa Indonesia / English digest with materiality verdicts and effective-date countdowns. Use whenever the user asks about Indonesian labour law or payroll and attendance rule changes, new Permenaker / Permenkeu / BPJS regulations, THR, PPh 21, UMP / minimum wage, JHT / JKK / JKM, JP, JKP, BPJS contribution rates, overtime / lembur, working hours / jam kerja, leave / cuti, attendance / presensi, termination / PHK, outsourced workers / alih daya - and whenever they ask to "check for new regulations", "track Indonesian HR compliance", "apakah ada peraturan baru", "cek perubahan regulasi", "cek PHK baru" or "aturan lembur 2026". Run this skill before answering questions about Indonesian HR rule changes and newly published regulations, because the answer depends on regulations published after any training cutoff.
 ---
 
 # Indonesian HR Regulation Tracker
@@ -11,6 +11,11 @@ way that affects our product?**
 The collector (`scripts/collect.py`) decides *what is new*. You decide *what
 matters* and *what it means for the product*. Do not re-derive newness by
 reading regulations yourself - run the collector and work from its output.
+
+**Working directory:** run the commands below from the skill directory
+`D:\Kevin\Claude Skills\kd-claude-skills\id-hr-regulation-tracker`. The
+repository root is `D:\Kevin\Claude Skills\kd-claude-skills`; the P5 git
+commands name it explicitly, so they work from either directory.
 
 ## When to trigger
 
@@ -59,12 +64,34 @@ regulations".
 For every entry in `new` and `due_soon`:
 
 1. Classify the domain (`Core HR`, `Payroll & Tax`, `Time & Attendance`,
-   `BPJS & Social`).
+   `BPJS & Social`). Print the taxonomy tag, never the raw `domain_hint`
+   value - the mapping is in `references/scope.md`. A `domain_hint` of `null`
+   means no hint: classify the entry yourself.
 2. Classify applicability using the mechanical exclusions already applied by
    the collector, plus your judgement - some rules that look central still
    bind only one sector or only the civil service.
 3. Assign a materiality verdict using the rubric in `references/scope.md`.
 4. Write a 2-3 line summary in Bahasa Indonesia, then 2-3 lines in English.
+
+Both lists carry the fields the digest has to print:
+
+| Field | `new` | `due_soon` |
+|---|---|---|
+| `url` | always | present when the rule is in the current results, `null` when it has dropped out of them |
+| `number`, `year` | always | same |
+| `abstract` | always | same |
+| `status` | always - `belum_berlaku` / `berlaku` / `unknown` | always |
+| `domain_hint` | always, may be `null` | always, may be `null` |
+| `category`, `status_reg` | always | always |
+
+`status_reg` is BPK's flag for whether the rule **amends** (`Mengubah`) or
+**revokes** (`Mencabut`) another rule. It is a fact about the instrument, so
+surface it.
+
+A `due_soon` entry whose rule is no longer in the results carries only
+`bpk_id`, `title`, `kind`, `effective_date` and `status`; its `url` and the
+rest are `null`. Link it by BPK id -
+`https://peraturan.bpk.go.id/Details/<bpk_id>` - and do not invent a slug.
 
 If an entry's abstract is too thin to classify, fetch its BPK detail page
 (the `url` in the payload) and read the full text. Do not guess.
@@ -79,10 +106,21 @@ collector did not report. For each candidate:
    it came from.
 3. If it is already in the BPK output, skip it.
 
+**If a portal cannot be read** - the listing does not load, the site is down,
+or the layout has changed and you cannot find the entries - say so in the
+digest: name the portal and what went wrong. Never present a portal you
+could not read as "no signals found"; that is the confusion the collector's
+`sources_ok` check exists to prevent.
+
 ### P3 - Web sweep
 
 Run the tier-3 `surf aimode` queries in `references/sources.md`. This catches
 rules announced but not yet indexed by BPK.
+
+**If `surf aimode` cannot run**, fall back to `surf gemini` with the same
+queries and say in the digest which tool you used. If neither tool returns
+usable text, say the web sweep did not run. Never present a dead sweep as
+"no signals found".
 
 Anything you find here goes **only** into the unconfirmed signals section. It
 is not actionable until verified against an official source.
@@ -100,17 +138,41 @@ is not actionable until verified against an official source.
    Ringkasan: <2-3 baris>
    Summary: <2-3 lines>
    Dampak: <apa yang berubah di produk>
+   Impact: <what changes in the product>
    <link>
 
 🟠 30–90 hari / 30–90 days
+   <jenis> <nomor>/<tahun> · "<judul>"
+   Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
+   Effective <date> (<n> days left) · <domain> · MATERIAL
+   Ringkasan: <2-3 baris>
+   Summary: <2-3 lines>
+   Dampak: <apa yang berubah di produk>
+   Impact: <what changes in the product>
+   <link>
+
 ⚪ Informasi saja / Informational only
+   <jenis> <nomor>/<tahun> · "<judul>"
+   Ringkasan: <2-3 baris>
+   Summary: <2-3 lines>
+   <link>
 
 🔎 Sinyal belum dikonfirmasi / Unconfirmed signals
    <item> — <source> — belum diverifikasi / not yet verified
 ```
 
+`<domain>` is the taxonomy tag (`Core HR`, `Payroll & Tax`,
+`Time & Attendance`, `BPJS & Social`), never the raw `domain_hint` value.
+The informational section has no date line: an informational rule that is
+already in force is still just informational.
+
 Sections in order: not yet in force, then 30-90 days, then informational,
 then unconfirmed signals.
+
+**One rule appears once in the digest.** A rule listed under "not yet in
+force" is not repeated under "30-90 days", even when its countdown window
+has fired. The collector already drops a `due_soon` entry that is also in
+`new`; do not put it back.
 
 `due_soon` entries carry `days_until` and `window` - put `window: "90"`
 entries in the 30-90 section, and call out `window: "30"` and `window: "7"`
@@ -118,9 +180,14 @@ entries explicitly as urgent.
 
 **If `first_run` is true**, this is the initial backfill: every regulation
 ever published is "new", which is hundreds of items and useless as a digest.
-Report only the entries whose `status` is `belum_berlaku` (not yet in force),
-under a "perluDipantau / worth watching" heading, and say plainly that this
-was the initial backfill so the reader knows the rest was seeded silently.
+Apply the rule to both lists - `new` and `due_soon` - and report only the
+entries whose `status` is `belum_berlaku` (not yet in force), under a
+"perluDipantau / worth watching" heading, sorted by `effective_date`
+ascending (soonest first). Say plainly that this was the initial backfill so
+the reader knows the rest was seeded silently. Entries whose `status` is
+`unknown` have no effective date to count down to: list them in the
+informational section with "tanggal belum diketahui / date unknown" rather
+than dropping them silently.
 
 If there is genuinely nothing new, say so plainly in one line - and still
 state the run date and that the sources were reachable.
@@ -132,8 +199,8 @@ state the run date and that the sources were reachable.
 2. Commit the report so the digest history lives in the public repo:
 
    ```bash
-   git add id-hr-regulation-tracker/reports/YYYY-MM-DD.md
-   git commit -m "docs(regulation-tracker): digest YYYY-MM-DD"
+   git -C "D:\Kevin\Claude Skills\kd-claude-skills" add id-hr-regulation-tracker/reports/YYYY-MM-DD.md
+   git -C "D:\Kevin\Claude Skills\kd-claude-skills" commit -m "docs(regulation-tracker): digest YYYY-MM-DD"
    ```
 
    The repo is the audit trail of what was tracked and when. Without this
@@ -146,7 +213,14 @@ state the run date and that the sources were reachable.
 
 ## Schedule
 
-A durable daily run is installed at 06:07 local time:
+**The cron job is not durable in this Claude Code build.** A job created with
+`durable: true` is still reported as `[session-only]` by `CronList`,
+`~/.claude/scheduled_tasks.json` is never written, the job dies when Claude
+Code exits, and a recurring job auto-expires after seven days. The job has
+to be re-created in every session - a reinstall or a move to another machine
+is not what breaks it.
+
+Create it with:
 
 ```
 CronCreate(cron="7 6 * * *", recurring=true, durable=true,
@@ -155,9 +229,14 @@ CronCreate(cron="7 6 * * *", recurring=true, durable=true,
                     material items.")
 ```
 
-Re-create it with `CronCreate` if the skill is reinstalled or moved to another
-machine. Note that a Claude cron only fires while Claude Code is running -
-it is not a background daemon.
+`durable: true` is accepted but not persisted by this build; it is left in
+the call because a future build may honour it. A Claude cron only fires
+while Claude Code is running and idle - it is not a background daemon.
+
+**For a genuinely unattended run**, use Windows Task Scheduler to run
+`python scripts/collect.py` on a schedule and write its JSON output to a
+file. That covers collection only - the digest, the materiality verdict and
+the notification still need a Claude session.
 
 ## Rules
 

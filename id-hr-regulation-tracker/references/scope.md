@@ -48,6 +48,21 @@ calculate, enforce, or report".
 | `Time & Attendance` | Working hours, overtime (lembur), attendance capture, leave and absence, shift patterns, work-time recording obligations |
 | `BPJS & Social` | BPJS Kesehatan and BPJS Ketenagakerjaan contributions, JHT / JKK / JKM / JP / JKP, retirement age, termination entitlements |
 
+### Payload hint to taxonomy tag
+
+The collector's `domain_hint` is a machine hint, not the digest's `<domain>`
+slot. Render the taxonomy tag in the digest:
+
+| `domain_hint` | Taxonomy tag |
+|---|---|
+| `core-hr` | `Core HR` |
+| `payroll-tax` | `Payroll & Tax` |
+| `null` | no hint - classify the entry into one of the four tags yourself |
+
+`Time & Attendance` and `BPJS & Social` have no hint: no `tema` filter maps
+to them, so those rules arrive with `domain_hint: null` and are classified
+at P1.
+
 ### What makes a rule material
 
 Ask: does this change **a number we compute**, **an eligibility rule we
