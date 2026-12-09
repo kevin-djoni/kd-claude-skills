@@ -218,6 +218,25 @@ class TestFetchAll(unittest.TestCase):
         self.assertGreaterEqual(len(results), 5)
         self.assertEqual(errors, [])
 
+    def test_follows_pagination_to_the_last_page(self):
+        doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        requested = []
+
+        def fake_fetch(url):
+            requested.append(url)
+            return doc
+
+        fetch_all([Query(filter="jenis", filter_id=105, year=2026)], fetch=fake_fetch)
+        self.assertGreaterEqual(len(requested), 2)
+        self.assertTrue(any("p=2" in url for url in requested))
+
+    def test_unreachable_is_not_also_reported_as_empty_result(self):
+        def boom(url):
+            raise OSError("connection reset")
+
+        _, errors = fetch_all([Query(filter="jenis", filter_id=105, year=2026)], fetch=boom)
+        self.assertFalse(any(e.reason == "empty_result" for e in errors))
+
 
 if __name__ == "__main__":
     unittest.main()
