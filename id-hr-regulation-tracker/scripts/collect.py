@@ -1,0 +1,197 @@
+"""Collect Indonesian HR / payroll / attendance regulation updates from BPK.
+
+This module is the deterministic half of the `id-hr-regulation-tracker` skill.
+It decides *what is new*. It never decides *what matters* - materiality,
+summary and product impact are Claude's job (see SKILL.md phase P1).
+"""
+from __future__ import annotations
+
+import html as html_lib
+import re
+from dataclasses import dataclass
+
+BPK_BASE = "https://peraturan.bpk.go.id"
+BPK_SEARCH = f"{BPK_BASE}/Search"
+BPK_DETAIL = f"{BPK_BASE}/Details"
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) kd-claude-skills/1.0"
+HTTP_TIMEOUT = 30
+MAX_WORKERS = 8
+COUNTDOWN_WINDOWS = (90, 30, 7)
+
+
+# --------------------------------------------------------------------------
+# types
+# --------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Query:
+    filter: str            # "jenis" | "tema"
+    filter_id: int
+    year: int
+    domain_hint: str | None = None
+
+
+@dataclass
+class Reg:
+    bpk_id: str
+    url: str
+    kind: str
+    number: str | None
+    year: str | None
+    title: str
+    abstract: str
+    status_text: str
+    category: str
+    status_reg: str
+    effective_date: str | None = None
+    promulgated_date: str | None = None
+    enacted_date: str | None = None
+    domain_hint: str | None = None
+    source: str = "bpk"
+
+
+@dataclass
+class DetailDates:
+    enacted: str | None = None
+    promulgated: str | None = None
+    effective: str | None = None
+
+
+@dataclass
+class FetchError:
+    source: str
+    reason: str            # "unreachable" | "empty_result" | "parse_error"
+    detail: str
+
+
+# --------------------------------------------------------------------------
+# BPK filter ids - the executable source of truth.
+# references/sources.md documents these; keep the two in step.
+# --------------------------------------------------------------------------
+
+JENIS_QUERIES = (
+    (105, None),   # Peraturan Menteri Ketenagakerjaan
+    (217, None),   # Keputusan Menteri Ketenagakerjaan
+    (42, None),    # Peraturan Menteri Keuangan
+    (103, None),   # Peraturan Menteri Sosial
+    (10, None),    # Peraturan Pemerintah (PP)
+    (145, None),   # Surat Edaran
+    (142, None),   # Peraturan Dirjen / Ka.Badan / Irjen
+    (144, None),   # Keputusan Dirjen / Ka.Badan / Irjen
+    (196, None),   # Peraturan BPJS Ketenagakerjaan
+    (267, None),   # Peraturan Badan Penyelenggara Jaminan Sosial Ketenagakerjaan
+    (195, None),   # Peraturan Badan Penyelenggara Jaminan Sosial Kesehatan
+    (268, None),   # Peraturan Direksi Badan Penyelenggara Jaminan Sosial Kesehatan
+)
+
+TEMA_QUERIES = (
+    (24, "core-hr"),       # Ketenagakerjaan
+    (14, "payroll-tax"),   # Honorarium, Gaji, Penghasilan, Tunjangan
+    (64, "payroll-tax"),   # Perpajakan
+)
+
+
+# --------------------------------------------------------------------------
+# parsing helpers
+# --------------------------------------------------------------------------
+
+_TAG_RE = re.compile(r"<[^>]+>")
+_WS_RE = re.compile(r"\s+")
+
+_ROW_SPLIT = re.compile(r'<div class="card-body')
+_DETAIL_HREF = re.compile(r'href="/Details/(\d+)/([^"]*)"')
+_KIND_RE = re.compile(r'<div class="col-lg-8 fw-semibold fs-5">(.*?)</div>', re.S)
+_TITLE_RE = re.compile(r'<div class="col-lg-10 fs-2 fw-bold pe-4">(.*?)</div>', re.S)
+_STATUS_RE = re.compile(r'<div class="text-end">\s*<span class="text-muted">(.*?)</span>', re.S)
+_CATEGORY_RE = re.compile(r'<span class="badge badge-light-primary mb-2">(.*?)</span>', re.S)
+_STATUS_REG_RE = re.compile(
+    r'<div class="fw-bold bg-light-primary text-primary px-4 py-2">(.*?)</div>', re.S
+)
+_MODAL_START = re.compile(r'<div class="modal fade" id="abstrak-(\d+)"')
+_LI_RE = re.compile(r"<li>(.*?)</li>", re.S)
+_KIND_NUM_YEAR = re.compile(
+    r"^(?P<kind>[^\n]+?)\s+(?:Nomor|No\.)\s*(?P<number>[0-9]+(?:/[A-Za-z0-9]+)*)"
+    r"(?P<rest>.*?)\b(?P<year>(?:19|20)\d{2})\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _text(fragment: str) -> str:
+    """Strip tags, decode entities, collapse whitespace.
+
+    Tags are stripped *before* entities are decoded so an escaped
+    ``&lt;p&gt;`` in the source is not mistaken for a real tag.
+    """
+    return _WS_RE.sub(" ", html_lib.unescape(_TAG_RE.sub(" ", fragment))).strip()
+
+
+def _first_group(pattern: re.Pattern[str], text: str) -> str:
+    match = pattern.search(text)
+    return match.group(1) if match else ""
+
+
+def parse_kind_number_year(text: str) -> tuple[str, str | None, str | None]:
+    """Split 'Peraturan Menteri Ketenagakerjaan Nomor 12 Tahun 2026' into parts."""
+    match = _KIND_NUM_YEAR.match(text.strip())
+    if not match:
+        return (text.strip(), None, None)
+    kind = match.group("kind").strip(" -–—,")
+    return (kind, match.group("number"), match.group("year"))
+
+
+def _abstracts(doc: str) -> dict[str, str]:
+    """Map bpk_id -> abstract text, read from each result's inline modal."""
+    out: dict[str, str] = {}
+    starts = [(m.start(), m.group(1)) for m in _MODAL_START.finditer(doc)]
+    for index, (pos, bpk_id) in enumerate(starts):
+        ends = [doc.find("</table>", pos)]
+        if index + 1 < len(starts):
+            ends.append(starts[index + 1][0])
+        ends.append(len(doc))
+        end = min(e for e in ends if e > pos)
+        region = doc[pos:end]
+        items = [_text(li) for li in _LI_RE.findall(region)]
+        items = [i for i in items if i]
+        if items:
+            out[bpk_id] = " ".join(items)
+    return out
+
+
+def parse_list_page(doc: str) -> list[Reg]:
+    """Parse a BPK search results page into Reg objects."""
+    abstracts = _abstracts(doc)
+    regs: list[Reg] = []
+    for chunk in _ROW_SPLIT.split(doc):
+        match = _DETAIL_HREF.search(chunk)
+        if not match:
+            continue
+        bpk_id, slug = match.group(1), match.group(2)
+        kind_line = _text(_first_group(_KIND_RE, chunk))
+        kind, number, year = parse_kind_number_year(kind_line)
+        regs.append(
+            Reg(
+                bpk_id=bpk_id,
+                url=f"{BPK_BASE}/Details/{bpk_id}/{slug}",
+                kind=kind,
+                number=number,
+                year=year,
+                title=_text(_first_group(_TITLE_RE, chunk)),
+                abstract=abstracts.get(bpk_id, ""),
+                status_text=_text(_first_group(_STATUS_RE, chunk)).lstrip("• ").strip(),
+                category=_text(_first_group(_CATEGORY_RE, chunk)),
+                status_reg=_text(_first_group(_STATUS_REG_RE, chunk)),
+            )
+        )
+    return regs
+
+
+def dedupe(regs: list[Reg]) -> list[Reg]:
+    """One entry per bpk_id; a tema-derived domain_hint wins over a jenis one."""
+    out: dict[str, Reg] = {}
+    for reg in regs:
+        previous = out.get(reg.bpk_id)
+        if previous is None:
+            out[reg.bpk_id] = reg
+        elif previous.domain_hint is None and reg.domain_hint is not None:
+            out[reg.bpk_id] = reg
+    return list(out.values())
