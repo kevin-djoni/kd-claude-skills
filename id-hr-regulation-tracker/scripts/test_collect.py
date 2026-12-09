@@ -1107,7 +1107,14 @@ class TestUserAgent(unittest.TestCase):
 class TestRedirectConfinement(unittest.TestCase):
     """A redirect must never reach a host that is not allow-listed."""
 
-    def test_a_redirect_to_an_internal_service_is_refused(self):
+    @contextlib.contextmanager
+    def _redirect_pair(self):
+        """Start a redirector and the internal target it points at.
+
+        The redirector answers `302` with a `Location` pointing at the
+        internal server, which records every request it receives.  Yields
+        (redirector_port, internal_port, hits).
+        """
         import http.server
         import socketserver
         import threading
@@ -1124,30 +1131,78 @@ class TestRedirectConfinement(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
+        class Redirector(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{iport}/latest/meta-data/")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
         with socketserver.TCPServer(("127.0.0.1", 0), Internal) as internal:
             iport = internal.server_address[1]
             threading.Thread(target=internal.serve_forever, daemon=True).start()
-
-            class Redirector(http.server.BaseHTTPRequestHandler):
-                def do_GET(self):
-                    self.send_response(302)
-                    self.send_header("Location", f"http://127.0.0.1:{iport}/latest/meta-data/")
-                    self.end_headers()
-
-                def log_message(self, *args):
-                    pass
 
             with socketserver.TCPServer(("127.0.0.1", 0), Redirector) as public:
                 pport = public.server_address[1]
                 threading.Thread(target=public.serve_forever, daemon=True).start()
                 try:
-                    opener = urllib.request.build_opener(collect.ConfinedRedirectHandler())
-                    with self.assertRaises(urllib.error.HTTPError):
-                        opener.open(f"http://127.0.0.1:{pport}/Search", timeout=5)
-                    self.assertEqual(hits, [], "the internal service was reached")
+                    yield pport, iport, hits
                 finally:
                     public.shutdown()
                     internal.shutdown()
+
+    def test_a_redirect_to_an_internal_service_is_refused(self):
+        with self._redirect_pair() as (pport, iport, hits):
+            opener = urllib.request.build_opener(collect.ConfinedRedirectHandler())
+            with self.assertRaises(urllib.error.HTTPError):
+                opener.open(f"http://127.0.0.1:{pport}/Search", timeout=5)
+            self.assertEqual(hits, [], "the internal service was reached")
+
+    def test_http_get_refuses_a_redirect_to_an_internal_service(self):
+        """`http_get` must fetch through the confined opener.
+
+        The redirect target sits on the same host but a different port, so
+        it is outside the allow-list while the redirector is inside it.
+        """
+        with self._redirect_pair() as (pport, iport, hits):
+            with unittest.mock.patch.multiple(
+                collect,
+                ALLOWED_HOSTS=frozenset({"127.0.0.1"}),
+                ALLOWED_SCHEMES=frozenset({"http", "https"}),
+                ALLOWED_PORTS=frozenset({None, pport}),
+            ):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    collect.http_get(f"http://127.0.0.1:{pport}/Search")
+            self.assertIn("redirect refused", str(caught.exception))
+            self.assertEqual(hits, [], "the internal service was reached")
+
+    def test_the_refused_redirect_is_a_usable_response(self):
+        """The refusal hands back a closed response, not a half-built one."""
+        with self._redirect_pair() as (pport, iport, hits):
+            with unittest.mock.patch.multiple(
+                collect,
+                ALLOWED_HOSTS=frozenset({"127.0.0.1"}),
+                ALLOWED_SCHEMES=frozenset({"http", "https"}),
+                ALLOWED_PORTS=frozenset({None, pport}),
+            ):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    collect.http_get(f"http://127.0.0.1:{pport}/Search")
+            error = caught.exception
+        self.assertEqual(error.read(), b"")
+        self.assertEqual(error.geturl(), f"http://127.0.0.1:{pport}/Search")
+        error.close()
+
+
+class TestTextResponses(unittest.TestCase):
+    """The rejection list: an unexpected but harmless type must not stop us."""
+
+    def test_an_unusual_but_harmless_type_is_accepted(self):
+        self.assertTrue(collect.is_text_response("application/xhtml+xml"))
+
+    def test_case_and_whitespace_are_ignored(self):
+        self.assertTrue(collect.is_text_response("TEXT/HTML ; charset=utf-8"))
 
 
 class TestResponseLimits(unittest.TestCase):

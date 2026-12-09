@@ -488,11 +488,14 @@ class ConfinedRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not is_allowed_url(newurl):
             # urllib closes the response only after a redirect it accepts,
-            # so the refused one is closed here: a refusal must not leave a
-            # socket open.
+            # so the refused one is closed here: a refusal must not leave
+            # the socket open.  The closed response is handed to the error
+            # rather than None, so the error is a usable response object -
+            # `read()`, `geturl()` and `close()` work on it instead of
+            # raising KeyError on a half-built one.
             fp.close()
             raise urllib.error.HTTPError(
-                req.full_url, code, "redirect refused: " + newurl, headers, None
+                req.full_url, code, "redirect refused: " + newurl, headers, fp
             )
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
