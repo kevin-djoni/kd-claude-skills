@@ -70,14 +70,24 @@ def find_git_root(start: Path) -> Path | None:
 
     The entry may be a directory (a clone) or a file (a worktree or a
     submodule, where `.git` points elsewhere). Returns None when no
-    ancestor has one, and when `start` cannot be resolved at all.
+    ancestor has one, and when `start` cannot be resolved at all. An
+    ancestor that cannot be traversed is skipped, as if it held no `.git`.
     """
     try:
         current = Path(start).resolve()
     except (OSError, RuntimeError, ValueError):
         return None
     for candidate in (current, *current.parents):
-        if (candidate / ".git").exists():
+        try:
+            has_git = (candidate / ".git").exists()
+        except OSError:
+            # `Path.exists()` re-raises an OSError whose errno is outside
+            # (ENOENT, ENOTDIR, EBADF, ELOOP), so a directory that cannot
+            # be traversed - a protected folder, say - raises instead of
+            # reporting "not there". That is no answer, not an error: the
+            # directory holds no `.git` for us, and the search carries on.
+            continue
+        if has_git:
             return candidate
     return None
 
@@ -113,7 +123,8 @@ def repo_root(skill_dir: Path | None = None, cwd: Path | None = None) -> Path | 
 
     # An explicit override is authoritative. It is returned even when the
     # path does not exist, so that a wrong setting fails loudly at `git -C`
-    # instead of being silently ignored.
+    # instead of being silently ignored. An override that cannot be expanded
+    # at all is skipped, and the search moves on to the next step.
     override = os.environ.get(ENV_REPO_ROOT)
     if override and override.strip():
         resolved = _absolute_path(override)

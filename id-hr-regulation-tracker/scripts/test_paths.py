@@ -45,6 +45,38 @@ class TestFindGitRoot(unittest.TestCase):
             (repo / ".git").write_text("gitdir: /somewhere/else\n", encoding="utf-8")
             self.assertEqual(paths.find_git_root(repo), repo.resolve())
 
+    def test_a_directory_that_cannot_be_traversed_is_skipped(self):
+        """An unreadable ancestor holds no `.git` for us, and does not raise.
+
+        `Path.exists()` re-raises an OSError whose errno is outside
+        (ENOENT, ENOTDIR, EBADF, ELOOP), so a directory that cannot be
+        traversed - a protected folder, say - would escape as a
+        PermissionError instead of reporting "not there".
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _make_repo(Path(tmp) / "repo")
+            locked = repo / "locked"
+            locked.mkdir()
+            target = locked / "x"
+            target.mkdir()
+            mode = locked.stat().st_mode & 0o777
+            os.chmod(locked, 0o000)
+            try:
+                try:
+                    (target / ".git").exists()
+                except OSError:
+                    pass
+                else:
+                    self.skipTest(
+                        "this environment cannot provoke a permission error"
+                    )
+                found = paths.find_git_root(target)
+            finally:
+                os.chmod(locked, mode)
+            # The unreadable directory is skipped and the search carries on
+            # upwards, to the repository above it.
+            self.assertEqual(found, repo.resolve())
+
 
 class TestSkillDir(unittest.TestCase):
     def test_the_skill_directory_is_derived_from_this_file(self):
@@ -208,6 +240,32 @@ class TestRepoRoot(unittest.TestCase):
             finally:
                 os.chdir(previous)
             self.assertIsNone(root)
+
+    def test_an_unreadable_skill_directory_does_not_break_the_lookup(self):
+        """The skill directory itself may be unreadable; the lookup still works."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _make_repo(Path(tmp) / "repo")
+            locked = repo / "locked"
+            locked.mkdir()
+            target = locked / "x"
+            target.mkdir()
+            mode = locked.stat().st_mode & 0o777
+            os.chmod(locked, 0o000)
+            try:
+                try:
+                    (target / ".git").exists()
+                except OSError:
+                    pass
+                else:
+                    self.skipTest(
+                        "this environment cannot provoke a permission error"
+                    )
+                with mock.patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop(paths.ENV_REPO_ROOT, None)
+                    root = paths.repo_root(skill_dir=target, cwd=target)
+            finally:
+                os.chmod(locked, mode)
+            self.assertEqual(root, repo.resolve())
 
 
 class TestCli(unittest.TestCase):
