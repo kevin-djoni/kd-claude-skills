@@ -243,6 +243,8 @@ Three failure modes, each with an explicit detection and response — the goal i
 | Source unreachable | HTTP error / timeout | Recorded as `fetch_error` (`unreachable`); state not advanced for that source; surfaced prominently in the digest |
 | Site redesigned — parser silently returns 0 rows | HTTP 200 but 0 rows where rows are expected | Treated as `fetch_error` (`empty_result`), **not** as "no new regulations" |
 | Field-level parse breakage | Field validation | Item retained with the affected field nulled; never silently dropped |
+| Result set deeper than the page cap | `parse_last_page` reports more pages than were read | Recorded as `fetch_error` (`truncated`); the filter is not reported as "no new regulations" |
+| One page of a multi-page query fails | The fetch raises for that page | Pages already parsed are kept; the failure is reported with the failing page named |
 
 Additional rules:
 
