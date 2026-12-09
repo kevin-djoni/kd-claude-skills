@@ -15,8 +15,9 @@ Resolution never raises. A missing or malformed configuration file is a
 normal state, not an error, so that a bad file cannot stop a collection.
 A path that cannot be made into an absolute path - ``~name`` for a user
 that does not exist, a value that is not a usable path at all - is no
-answer either, and so is a working directory that cannot be read. The
-search simply moves on to the next step.
+answer either, and so is a working directory that cannot be read, and so
+is an ancestor that cannot be traversed. The search simply moves on to the
+next step.
 """
 from __future__ import annotations
 

@@ -77,6 +77,27 @@ class TestFindGitRoot(unittest.TestCase):
             # upwards, to the repository above it.
             self.assertEqual(found, repo.resolve())
 
+    def test_a_start_that_cannot_be_resolved_is_no_answer(self):
+        """A symlink loop makes `Path.resolve()` raise: no answer, no crash.
+
+        A skill installed through a symlink that points at itself cannot be
+        resolved at all, so the lookup has nothing to start from.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = Path(tmp) / "loop"
+            try:
+                loop.symlink_to(loop)
+            except (OSError, NotImplementedError):
+                self.skipTest("this platform cannot create a symlink")
+            try:
+                Path(loop).resolve()
+            except (RuntimeError, OSError):
+                # `RuntimeError: Symlink loop from ...` on Python 3.9.
+                pass
+            else:
+                self.skipTest("this platform does not report a symlink loop")
+            self.assertIsNone(paths.find_git_root(loop))
+
 
 class TestSkillDir(unittest.TestCase):
     def test_the_skill_directory_is_derived_from_this_file(self):
@@ -206,6 +227,23 @@ class TestRepoRoot(unittest.TestCase):
             skill.mkdir()
             (skill / "config.json").write_text(
                 json.dumps({"repo_root": "~nosuchuser1234/x"}), encoding="utf-8"
+            )
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop(paths.ENV_REPO_ROOT, None)
+                root = paths.repo_root(skill_dir=skill, cwd=Path(tmp))
+            self.assertIsNone(root)
+
+    def test_a_config_root_with_a_null_byte_is_ignored(self):
+        """A config value that is not a usable path: no answer, no crash.
+
+        `Path.resolve()` raises `ValueError: embedded null byte` for such a
+        value; the config value is skipped and the search carries on.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp) / "skill"
+            skill.mkdir()
+            (skill / "config.json").write_text(
+                json.dumps({"repo_root": "a\u0000b"}), encoding="utf-8"
             )
             with mock.patch.dict(os.environ, {}, clear=False):
                 os.environ.pop(paths.ENV_REPO_ROOT, None)
