@@ -65,7 +65,7 @@ class DetailDates:
 @dataclass
 class FetchError:
     source: str
-    reason: str            # "unreachable" | "empty_result" | "parse_error"
+    reason: str            # "unreachable" | "empty_result" | "parse_error" | "truncated"
     detail: str
 
 
@@ -319,25 +319,65 @@ def parse_last_page(doc: str) -> int:
     not control page size. Without following `p` the collector silently sees
     only the first 10 results of each filter.
     """
-    pages = [int(number) for number in re.findall(r"&amp;p=(\d+)", doc)]
+    pages = [int(number) for number in re.findall(r"(?:\?|&amp;|&)p=(\d+)", doc)]
     return max(pages) if pages else 1
 
 
-def _run_query(query: Query, fetch) -> list[Reg]:
+def _run_query(query: Query, fetch) -> tuple[list[Reg], list[FetchError]]:
+    """Fetch every page of one query. Returns (rows, errors).
+
+    A page that fails does not discard the rows already parsed: the query is
+    reported as incomplete with the failing page named, and truncation at the
+    page cap is reported rather than silently returning a short list.
+    """
     regs: list[Reg] = []
+    errors: list[FetchError] = []
+    last_page = 1
     for page in range(1, MAX_PAGES_PER_QUERY + 1):
         url = f"{BPK_SEARCH}?" + urllib.parse.urlencode(
             {query.filter: query.filter_id, "tahun": query.year, "p": page}
         )
-        doc = fetch(url)
-        page_regs = parse_list_page(doc)
+        try:
+            doc = fetch(url)
+        except Exception as exc:
+            errors.append(
+                FetchError(
+                    source=f"{_query_label(query)} p={page}",
+                    reason="unreachable",
+                    detail=f"{type(exc).__name__}: {exc}",
+                )
+            )
+            break
+        try:
+            page_regs = parse_list_page(doc)
+        except Exception as exc:
+            errors.append(
+                FetchError(
+                    source=f"{_query_label(query)} p={page}",
+                    reason="parse_error",
+                    detail=f"{type(exc).__name__}: {exc}",
+                )
+            )
+            break
         for reg in page_regs:
             if reg.domain_hint is None:
                 reg.domain_hint = query.domain_hint
         regs.extend(page_regs)
-        if page >= parse_last_page(doc):
+        last_page = parse_last_page(doc)
+        if page >= last_page:
             break
-    return regs
+    if last_page > MAX_PAGES_PER_QUERY:
+        errors.append(
+            FetchError(
+                source=_query_label(query),
+                reason="truncated",
+                detail=(
+                    f"result set has {last_page} pages, only the first "
+                    f"{MAX_PAGES_PER_QUERY} were read"
+                ),
+            )
+        )
+    return regs, errors
 
 
 def fetch_all(queries: list[Query], fetch=None) -> tuple[list[Reg], list[FetchError]]:
@@ -350,7 +390,7 @@ def fetch_all(queries: list[Query], fetch=None) -> tuple[list[Reg], list[FetchEr
         for future in as_completed(futures):
             query = futures[future]
             try:
-                results.extend(future.result())
+                page_regs, page_errors = future.result()
             except Exception as exc:
                 errors.append(
                     FetchError(
@@ -359,7 +399,12 @@ def fetch_all(queries: list[Query], fetch=None) -> tuple[list[Reg], list[FetchEr
                         detail=f"{type(exc).__name__}: {exc}",
                     )
                 )
-    if not results and not any(error.reason == "unreachable" for error in errors):
+                continue
+            results.extend(page_regs)
+            errors.extend(page_errors)
+    if queries and not results and not any(
+        error.reason == "unreachable" for error in errors
+    ):
         errors.append(
             FetchError(
                 source="bpk",

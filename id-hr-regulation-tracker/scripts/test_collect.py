@@ -227,8 +227,23 @@ class TestFetchAll(unittest.TestCase):
             return doc
 
         fetch_all([Query(filter="jenis", filter_id=105, year=2026)], fetch=fake_fetch)
-        self.assertGreaterEqual(len(requested), 2)
+        self.assertEqual(len(requested), 2)
         self.assertTrue(any("p=2" in url for url in requested))
+
+    def test_accumulates_rows_across_pages(self):
+        page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        page_two = (FIXTURES / "bpk_regional_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return page_two if "p=2" in url else page_one
+
+        results, _ = fetch_all(
+            [Query(filter="jenis", filter_id=105, year=2026)], fetch=fake_fetch
+        )
+        page_one_ids = {r.bpk_id for r in parse_list_page(page_one)}
+        page_two_ids = {r.bpk_id for r in parse_list_page(page_two)}
+        self.assertTrue(page_one_ids & {r.bpk_id for r in results})
+        self.assertTrue(page_two_ids & {r.bpk_id for r in results})
 
     def test_unreachable_is_not_also_reported_as_empty_result(self):
         def boom(url):
