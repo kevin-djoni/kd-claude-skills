@@ -383,6 +383,31 @@ class TestStatePersistence(unittest.TestCase):
             state = load_state(path)
         self.assertEqual(state["seen"], {})
 
+    def test_unusable_state_files_are_quarantined(self):
+        cases = {
+            "undecodable": b"\xff\xfe not json",
+            "not_an_object": json.dumps([1, 2]).encode("utf-8"),
+            "seen_not_a_mapping": json.dumps({"version": 1, "seen": []}).encode("utf-8"),
+        }
+        for name, raw in cases.items():
+            with self.subTest(case=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "seen.json"
+                    path.write_bytes(raw)
+                    state = load_state(path)
+                    self.assertEqual(state["seen"], {})
+                    self.assertFalse(path.exists())
+                    self.assertTrue(path.with_name("seen.json.corrupt").exists())
+
+    def test_quarantine_never_overwrites_an_earlier_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            for _ in range(2):
+                path.write_text(json.dumps({"version": 1, "seen": []}), encoding="utf-8")
+                load_state(path)
+            self.assertTrue(path.with_name("seen.json.corrupt").exists())
+            self.assertTrue(path.with_name("seen.json.corrupt.1").exists())
+
     def test_save_then_load_round_trips(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "seen.json"
@@ -395,6 +420,78 @@ class TestStatePersistence(unittest.TestCase):
             path = Path(tmp) / "seen.json"
             save_state(path, {"version": 1, "last_run": None, "seen": {}})
             self.assertFalse(path.with_name("seen.json.tmp").exists())
+
+
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import json  # noqa: E402
+import tempfile  # noqa: E402
+
+from collect import main  # noqa: E402
+
+
+class TestEndToEnd(unittest.TestCase):
+    def test_stdout_is_forced_to_utf8(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        detail_doc = (FIXTURES / "bpk_detail_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return detail_doc if "/Details/" in url else list_doc
+
+        class Stdout(io.StringIO):
+            encoding = "cp1252"
+
+            def reconfigure(self, encoding=None, **kwargs):
+                self.encoding = encoding
+
+        stream = Stdout()
+        with tempfile.TemporaryDirectory() as tmp:
+            with contextlib.redirect_stdout(stream):
+                main(["--state", str(Path(tmp) / "seen.json")], fetch=fake_fetch, detail_fetch=fake_fetch)
+        self.assertEqual(stream.encoding, "utf-8")
+
+    def test_emits_the_documented_payload(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        detail_doc = (FIXTURES / "bpk_detail_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return detail_doc if "/Details/" in url else list_doc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                code = main(["--state", str(state_path)], fetch=fake_fetch, detail_fetch=fake_fetch)
+            self.assertEqual(code, 0)
+            payload = json.loads(buffer.getvalue())
+            self.assertTrue(state_path.exists())
+
+        self.assertIn("run_date", payload)
+        self.assertIn("sources_ok", payload)
+        self.assertIn("errors", payload)
+        self.assertIn("new", payload)
+        self.assertIn("due_soon", payload)
+        self.assertIn("stats", payload)
+        self.assertGreater(payload["stats"]["in_scope"], 0)
+        self.assertGreater(len(payload["new"]), 0)
+
+    def test_second_run_reports_nothing_new(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        detail_doc = (FIXTURES / "bpk_detail_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return detail_doc if "/Details/" in url else list_doc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                main(["--state", str(state_path)], fetch=fake_fetch, detail_fetch=fake_fetch)
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                main(["--state", str(state_path)], fetch=fake_fetch, detail_fetch=fake_fetch)
+            payload = json.loads(buffer.getvalue())
+
+        self.assertEqual(len(payload["new"]), 0)
 
 
 if __name__ == "__main__":

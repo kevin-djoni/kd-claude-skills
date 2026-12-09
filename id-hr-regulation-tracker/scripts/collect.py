@@ -6,13 +6,15 @@ summary and product impact are Claude's job (see SKILL.md phase P1).
 """
 from __future__ import annotations
 
+import argparse
 import html as html_lib
 import json
 import re
+import sys
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
 
@@ -438,10 +440,24 @@ def fetch_detail(url: str, fetch=None) -> DetailDates:
 # --------------------------------------------------------------------------
 
 
-def load_state(path) -> dict:
-    """Read state; a missing or corrupt file yields a fresh empty state.
+def _quarantine(file_path: Path) -> None:
+    """Move an unusable state file aside, never overwriting an earlier one."""
+    target = file_path.with_name(file_path.name + ".corrupt")
+    index = 1
+    while target.exists():
+        target = file_path.with_name(f"{file_path.name}.corrupt.{index}")
+        index += 1
+    try:
+        file_path.replace(target)
+    except OSError:
+        pass
 
-    A corrupt file is renamed aside rather than deleted, so the next save
+
+def load_state(path) -> dict:
+    """Read state; a missing or unusable file yields a fresh empty state.
+
+    A file that cannot be used - undecodable, not an object, or without a
+    `seen` mapping - is renamed aside rather than deleted, so the next save
     cannot silently destroy the history it held.
     """
     file_path = Path(path)
@@ -451,22 +467,20 @@ def load_state(path) -> dict:
     try:
         data = json.loads(file_path.read_text(encoding="utf-8"))
     except (ValueError, OSError):
-        try:
-            file_path.replace(file_path.with_name(file_path.name + ".corrupt"))
-        except OSError:
-            pass
+        _quarantine(file_path)
         return empty
     if not isinstance(data, dict):
+        _quarantine(file_path)
         return empty
     data.setdefault("version", 1)
     data.setdefault("last_run", None)
     seen = data.get("seen")
     if not isinstance(seen, dict):
-        data["seen"] = {}
-    else:
-        data["seen"] = {
-            bpk_id: meta for bpk_id, meta in seen.items() if isinstance(meta, dict)
-        }
+        _quarantine(file_path)
+        return empty
+    data["seen"] = {
+        bpk_id: meta for bpk_id, meta in seen.items() if isinstance(meta, dict)
+    }
     return data
 
 
@@ -571,3 +585,110 @@ def apply_state(state: dict, results: list[Reg], due_soon: list[dict], today: da
         merged = set(meta.get("notified_windows", [])) | set(item["windows_fired"])
         meta["notified_windows"] = sorted(merged, key=int)
     state["last_run"] = today.isoformat()
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+DEFAULT_STATE = Path(__file__).resolve().parent.parent / "state" / "seen.json"
+
+
+def reg_payload(reg: Reg, today: date) -> dict:
+    """Serialise a Reg for the collector's JSON output.
+
+    `status` is derived from the effective date rather than the search
+    page, whose status text is relative ('3 bulan yang lalu') and cannot
+    be compared against today's date.
+    """
+    if reg.effective_date is None:
+        status = "unknown"
+    elif reg.effective_date > today.isoformat():
+        status = "belum_berlaku"
+    else:
+        status = "berlaku"
+    return {
+        "bpk_id": reg.bpk_id,
+        "url": reg.url,
+        "kind": reg.kind,
+        "number": reg.number,
+        "year": reg.year,
+        "title": reg.title,
+        "abstract": reg.abstract,
+        "status_text": reg.status_text,
+        "status": status,
+        "effective_date": reg.effective_date,
+        "promulgated_date": reg.promulgated_date,
+        "enacted_date": reg.enacted_date,
+        "domain_hint": reg.domain_hint,
+        "source": reg.source,
+    }
+
+
+def main(argv=None, fetch=None, detail_fetch=None) -> int:
+    """Run the collector and print the JSON payload.
+
+    `fetch` and `detail_fetch` are fetch callables returning page HTML, the
+    same seam `fetch_all` and `fetch_detail` use, so a test can drive the
+    whole pipeline without the network.
+    """
+    parser = argparse.ArgumentParser(
+        description="Collect Indonesian HR / payroll / attendance regulation updates."
+    )
+    parser.add_argument("--state", default=str(DEFAULT_STATE))
+    parser.add_argument("--years", default="")
+    parser.add_argument("--no-detail", action="store_true")
+    args = parser.parse_args(argv)
+
+    today = date.today()
+    years = [int(part) for part in args.years.split(",") if part.strip()]
+    if not years:
+        years = [today.year, today.year - 1]
+
+    state = load_state(args.state)
+    queries = build_queries(years)
+    raw_results, errors = fetch_all(queries, fetch=fetch)
+    unique_results = dedupe(raw_results)
+    scoped = [reg for reg in unique_results if in_scope(reg)]
+
+    known_ids = set(state.get("seen", {}))
+    new_ids = {reg.bpk_id for reg in scoped} - known_ids
+    if not args.no_detail:
+        for reg in scoped:
+            if reg.bpk_id not in new_ids:
+                continue
+            try:
+                dates = fetch_detail(reg.url, fetch=detail_fetch)
+            except Exception:
+                continue
+            reg.enacted_date = dates.enacted
+            reg.promulgated_date = dates.promulgated
+            reg.effective_date = dates.effective
+
+    new_items, due_soon = diff(scoped, state, today)
+    apply_state(state, scoped, due_soon, today)
+    save_state(args.state, state)
+
+    payload = {
+        "run_date": today.isoformat(),
+        "sources_ok": not errors,
+        "errors": [asdict(error) for error in errors],
+        "new": [reg_payload(reg, today) for reg in new_items],
+        "due_soon": due_soon,
+        "stats": {
+            "requests": len(queries),
+            "raw_rows": len(raw_results),
+            "unique": len(unique_results),
+            "in_scope": len(scoped),
+        },
+    }
+    # A redirected Windows stdout uses the ANSI code page, which mangles the
+    # Indonesian text; force UTF-8 so the payload survives a redirect.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
