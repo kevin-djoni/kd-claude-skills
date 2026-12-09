@@ -478,6 +478,37 @@ class TestDueSoonPayload(unittest.TestCase):
         self.assertEqual(entry["status_reg"], seed.status_reg)
 
 
+class TestNoDuplicateReporting(unittest.TestCase):
+    """A rule that is new must be reported once, not in both lists."""
+
+    def _run(self, state_path):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            main(
+                ["--state", str(state_path)],
+                fetch=lambda url: list_doc,
+                detail_fetch=lambda url: _detail_doc_with_effective(45),
+            )
+        return json.loads(buffer.getvalue())
+
+    def test_a_new_rule_is_not_also_listed_as_due_soon(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = self._run(Path(tmp) / "seen.json")
+        new_ids = {item["bpk_id"] for item in payload["new"]}
+        due_ids = {item["bpk_id"] for item in payload["due_soon"]}
+        self.assertTrue(new_ids)
+        self.assertFalse(new_ids & due_ids)
+
+    def test_the_countdown_window_of_a_new_rule_is_still_consumed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            self._run(state_path)
+            second = self._run(state_path)
+        self.assertEqual(second["due_soon"], [])
+        self.assertEqual(second["new"], [])
+
+
 class TestStatePersistence(unittest.TestCase):
     def test_missing_file_yields_an_empty_state(self):
         with tempfile.TemporaryDirectory() as tmp:

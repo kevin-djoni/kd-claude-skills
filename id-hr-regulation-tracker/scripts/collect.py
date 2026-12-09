@@ -757,6 +757,11 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
 
     new_items, due_soon = diff(scoped, state, today)
     apply_state(state, scoped, due_soon, today)
+    # A newly discovered rule is reported once, under "not yet in force",
+    # which already shows its countdown. apply_state has consumed its
+    # countdown window, so dropping it here does not make it re-fire.
+    new_bpk_ids = {reg.bpk_id for reg in new_items}
+    due_soon = [item for item in due_soon if item["bpk_id"] not in new_bpk_ids]
 
     payload = {
         "run_date": today.isoformat(),
