@@ -541,7 +541,7 @@ def parse_detail_page(doc: str) -> DetailDates:
         label = match.group("label").strip().lower()
         fields[label] = match.group("value")
     return DetailDates(
-        enacted=parse_indonesian_date(fields.get("tanggal penetration", "")),
+        enacted=parse_indonesian_date(fields.get("tanggal penetapan", "")),
         promulgated=parse_indonesian_date(fields.get("tanggal pengundangan", "")),
         effective=parse_indonesian_date(fields.get("tanggal berlaku", "")),
     )
@@ -554,7 +554,7 @@ cd "D:/Kevin/Claude Skills/kd-claude-skills/id-hr-regulation-tracker"
 python scripts/test_collect.py -v
 ```
 
-Expected: all tests report `ok`. If `test_extracts_all_three_dates` fails, print the parsed `DetailDates` to see which label was not found - the BPK label text must match the keys `tanggal penetration`, `tanggal pengundangan`, `tanggal berlaku` exactly.
+Expected: all tests report `ok`. If `test_extracts_all_three_dates` fails, print the parsed `DetailDates` to see which label was not found - the BPK label text must match the keys `tanggal penetapan`, `tanggal pengundangan`, `tanggal berlaku` exactly. (The live BPK label is "Tanggal Penetapan", lowercased to `tanggal penetapan`.)
 
 - [ ] **Step 6: Commit**
 
@@ -845,6 +845,12 @@ def fetch_all(queries: list[Query], fetch=None):
 
 
 def fetch_detail(url: str, fetch=None) -> DetailDates:
+    """Fetch and parse one detail page.
+
+    A BPK template change makes every date come back None rather than
+    raising, so the caller must treat an all-None result as a parse
+    failure, not as data.
+    """
     fetch = fetch or http_get
     return parse_detail_page(fetch(url))
 ```
