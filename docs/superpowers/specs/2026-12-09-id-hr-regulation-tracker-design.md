@@ -35,13 +35,14 @@ Current behaviour: manual searching across government portals, discovered days-t
 
 - Regulations binding **private-sector employers** in Indonesia
 - Domains: `Core HR`, `Payroll & Tax`, `Time & Attendance`, `BPJS & Social`
-- Central government instruments: UU, PP, Perpres, Permen, Kepmen, Surat Edaran, Perdirjen/Ka.Badan, BPJS regulations, MK decisions
+- Central government instruments: UU, PP, Perpres, Permen, Kepmen, Surat Edaran, Perdirjen/Ka.Badan, BPJS regulations
 
 ### Out of scope
 
 - Regional: Perda, Pergub, Perbup, Perwali, Qanun, Perdasus
 - ASN / civil-service specific (BKN, SKBKN)
 - Sector-specific (OJK banking, mining, plantation, forestry)
+- Mahmakah Agung decisions — court rulings on disputes are not instruments you implement, and they arrive with no "effective date" for a countdown. Revisit only if the user asks for dispute-risk tracking.
 - Rumoured or unpublished changes — quarantined into an "unconfirmed signals" section, never presented as fact
 
 ---
@@ -56,7 +57,7 @@ Current behaviour: manual searching across government portals, discovered days-t
 | D4 | **Bilingual digest** | Bahasa Indonesia for the working audience, English alongside for regional head office. |
 | D5 | **New + deadline countdown** | A rule reported once is easily forgotten. Re-surfacing at 90/30/7 days before its effective date is what actually protects the implementation window. |
 | D6 | **On-demand + durable daily cron** | Covers "I want it now" and "don't let me miss it". |
-| D7 | **State in the skill dir, gitignored** | Travels with the skill; the "what we have tracked" history stays reviewable per commit. A single `.gitignore` entry keeps the working tree clean. |
+| D7 | **State in the skill dir, gitignored** | Keeps runtime bookkeeping out of the public repo's history. The audit trail of *what was tracked and when* comes from the committed `reports/` directory instead, not from the state file. |
 | D8 | **Windows directory junction as the install mechanism** | `mklink /J` → one copy, no sync step, no admin needed. Edits in the repo are live instantly. |
 
 ---
@@ -73,6 +74,8 @@ kd-claude-skills/
     ├── references/
     │   ├── sources.md            # BPK filter IDs, portal URLs, sweep queries
     │   └── scope.md              # in/out-of-scope taxonomy + materiality rules
+    ├── reports/                  # committed digest history (audit trail)
+    │   └── YYYY-MM-DD.md
     ├── state/seen.json           # runtime state — gitignored
     └── .gitignore                # state/
 ```
@@ -160,7 +163,13 @@ diff(results, state, today) -> (new_items, due_soon)
 main() -> int   # prints JSON to stdout
 ```
 
-`Reg` and `DetailDates` are small dataclasses. `FetchError` carries `source`, `reason` (`unreachable` | `empty_result` | `parse_error`), and `detail`.
+Types, all small dataclasses:
+
+- `Reg` — `bpk_id`, `url`, `kind`, `number`, `year`, `title`, `abstract`, `status`
+- `DetailDates` — `enacted`, `promulgated`, `effective` (ISO `YYYY-MM-DD`, nullable)
+- `Query` — `filter` (`jenis` | `tema`), `filter_id` (int), `year` (int)
+- `State` — `version`, `last_run`, `seen` (dict keyed by `bpk_id`)
+- `FetchError` — `source`, `reason` (`unreachable` | `empty_result` | `parse_error`), `detail`
 
 ### 7.2 Pipeline
 
@@ -169,13 +178,15 @@ main() -> int   # prints JSON to stdout
 | 1. Load state | Missing file → empty state; first run reports everything |
 | 2. Fetch | ~12 BPK queries × 2 years, via stdlib `concurrent.futures.ThreadPoolExecutor`, 8 workers → ~10s wall vs ~60s serial |
 | 3. Parse | Rows → `Reg` |
-| 4. Scope filter | Drop regional / ASN / sector-specific per `references/scope.md` |
+| 4. Scope filter | Drop regional / ASN / sector-specific — by matching `Reg.kind` against an exclusion list held as a constant in `collect.py` |
 | 5. Diff | `new` = unseen `bpk_id`; `due_soon` = effective date inside a 90/30/7-day window **and that window not yet fired for this item** |
 | 6. Enrich | For `new` items only, fetch Details → absolute `effective_date`, `promulgated_date`, `enacted_date` |
 | 7. Persist | Write `state/seen.json` — **additive only** |
 | 8. Emit | JSON to stdout |
 
 Enrichment is bounded: Details pages are fetched for new items, never for the full historical set.
+
+**Where the scope rules live.** The *mechanical* exclusions (this `kind` is a Perda → drop) are a constant in `collect.py`, applied at step 4, and are testable. `references/scope.md` documents that same list in prose so a human can audit it, and additionally holds the *judgment* rubric (materiality, applicability) that only Claude applies at P1. The two must not be conflated: if a rule requires interpretation, it belongs in P1, not in the step-4 filter.
 
 ### 7.3 Output JSON
 
@@ -195,6 +206,8 @@ Enrichment is bounded: Details pages are fetched for new items, never for the fu
 }
 ```
 
+`domain_hint` is populated **only** for items surfaced by a `tema` query, where the theme itself determines the domain (`Ketenagakerjaan` → `core-hr`, `Gaji/Penghasilan` → `payroll-tax`, `Perpajakan` → `payroll-tax`). Items found via a `jenis` query carry `domain_hint: null` and are classified by Claude at P1. The hint is a hint, not a verdict — an item surfaced by both a `jenis` and a `tema` query keeps the `tema` hint.
+
 ### 7.4 State schema — `state/seen.json`
 
 ```json
@@ -207,15 +220,15 @@ Enrichment is bounded: Details pages are fetched for new items, never for the fu
       "title": "...",
       "effective_date": "2026-08-27",
       "status": "berlaku",
-      "domain": "core-hr",
-      "materiality": "material",
       "notified_windows": ["90"]
     }
   }
 }
 ```
 
-`notified_windows` records which countdown windows have already fired for an item — so the 30-day reminder appears exactly once, not on every subsequent run.
+**Only `collect.py` writes state.** It stores only what it can know for certain — no triage verdict, no domain label, no materiality. Claude's P1 judgment is *not* persisted in v1: it is recomputed from the abstract on each run, which is cheap because only a handful of items are ever due. This removes any possibility of the script and the model disagreeing about the same field.
+
+`notified_windows` records which countdown windows have already fired for an item — so the 30-day reminder appears exactly once, not on every subsequent run. A window is marked fired at the moment `collect.py` emits the item, not when the notification is actually delivered; if a run dies between emit and delivery that reminder is lost, but the 90/30/7 ladder self-heals because the next window still fires.
 
 **State is never wiped on error.** A failed source contributes no new items and does not advance state for what it would have produced.
 
@@ -244,7 +257,7 @@ Additional rules:
 | Phase | Action |
 |---|---|
 | **P0** | Run `scripts/collect.py`; read its JSON |
-| **P1** | **Triage** — for each candidate: classify domain, materiality, applicability, per `references/scope.md`. Fetch the Details page only when the list page is ambiguous |
+| **P1** | **Triage** — for each candidate: classify domain, materiality, applicability, per the judgment rubric in `references/scope.md`. `collect.py` has already fetched Details for new items, so absolute dates are available; fetch Details again only for a `due_soon` item whose abstract is too thin to triage |
 | **P2** | **Portal sweep** — Claude *reads* the ministry portal listings (Kemnaker JDIH, DJP, BPJS). Extract items not in the BPK output; confirm each against its official detail page; label with its true source |
 | **P3** | **Web sweep** — `surf aimode` for early signals. Anything unconfirmed goes to the quarantine section only |
 | **P4** | **Compose** the bilingual digest (§10) |
@@ -272,9 +285,9 @@ Additional rules:
 📋 Ringkasan Regulasi SDM Indonesia
 
 🔴 BELUM BERLAKU — perlu tindakan / NOT YET IN FORCE — action required
-   Permenaker 12/2026 · "Pemberian Bantuan ... Lulusan PT"
-   Berlaku 27 Agu 2026 · Core HR · MATERIAL
-   Effective 27 Aug 2026 · Core HR · MATERIAL
+   Permenaker 27/2026 · "Pemberian Bantuan ... Lulusan PT"
+   Berlaku 6 Jan 2027 (28 hari lagi) · Core HR · MATERIAL
+   Effective 6 Jan 2027 (28 days left) · Core HR · MATERIAL
    Ringkasan: …  /  Summary: …
 
 🟠 30–90 hari / 30–90 days
@@ -297,6 +310,7 @@ Full report is written to `reports/YYYY-MM-DD.md` (ID section then EN section).
 | **On-demand** | `/id-hr-regulation-tracker` — full run, digest to terminal |
 | **Daily** | Durable cron at **06:07** (deliberately off the :00/:30 marks) |
 | **Notification** | `PushNotification` fires only when ≥1 item is 🔴 or 🟠. Desktop always; phone if Remote Control is connected. Informational-only runs write the report but stay silent. |
+| **Schedule install** | `SKILL.md` documents the exact `CronCreate` invocation (`durable: true`, cron `7 6 * * *`) so the schedule can be re-created after a reinstall or on another machine. |
 
 > **Honest limitation.** A Claude cron fires only while Claude Code is running and idle. It is **not** a true background daemon — jobs are session-scoped unless `durable: true` persists them to `.claude/scheduled_tasks.json`, and even then the CLI must be running to fire. Genuinely unattended operation requires Windows Task Scheduler, which is **out of scope for v1**.
 
@@ -305,13 +319,13 @@ Full report is written to `reports/YYYY-MM-DD.md` (ID section then EN section).
 ## 12. Install & distribution
 
 ```bash
-mklink /J "$HOME/.claude/skills/id-hr-regulation-tracker" \
-         "D:\Kevin\Claude Skills\kd-claude-skills\id-hr-regulation-tracker"
+cmd //c mklink /J "%USERPROFILE%\.claude\skills\id-hr-regulation-tracker" \
+                "D:\Kevin\Claude Skills\kd-claude-skills\id-hr-regulation-tracker"
 ```
 
-Windows directory junction — no admin required, transparent to the filesystem. One copy: the repo is the source of truth and the installed skill.
+`mklink` is a `cmd` builtin, so it must be invoked as `cmd //c` from Git Bash (`//c` escapes MSYS path mangling). Windows directory junction — no admin required, transparent to the filesystem. One copy: the repo is the source of truth and the installed skill.
 
-`state/` is gitignored, so runtime artifacts never enter the public repo's history.
+`state/` is gitignored, so runtime artifacts never enter the public repo's history. `reports/` is committed — the digest history is the audit trail of what the tracker has seen and when.
 
 ---
 
