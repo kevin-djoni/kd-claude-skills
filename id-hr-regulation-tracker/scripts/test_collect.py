@@ -553,6 +553,27 @@ class TestEndToEnd(unittest.TestCase):
         self.assertEqual(len(detail_calls), first_run_calls)
 
 
+class TestDetailParseFailure(unittest.TestCase):
+    def test_a_detail_page_without_dates_is_reported_as_a_parse_error(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                main(
+                    ["--state", str(Path(tmp) / "seen.json")],
+                    fetch=lambda url: list_doc,
+                    detail_fetch=lambda url: "<html><body>tidak ada tanggal</body></html>",
+                )
+            payload = json.loads(buffer.getvalue())
+
+        self.assertFalse(payload["sources_ok"])
+        self.assertTrue(payload["errors"])
+        self.assertTrue(all(e["reason"] == "parse_error" for e in payload["errors"]))
+        self.assertTrue(any("/Details/" in e["source"] for e in payload["errors"]))
+        self.assertTrue(all(item["effective_date"] is None for item in payload["new"]))
+
+
 class TestRegPayloadStatus(unittest.TestCase):
     def _reg(self, effective):
         from collect import Reg

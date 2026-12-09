@@ -719,6 +719,18 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
                             )
                         )
                         continue
+                    if not any((dates.enacted, dates.promulgated, dates.effective)):
+                        errors.append(
+                            FetchError(
+                                source=reg.url,
+                                reason="parse_error",
+                                detail=(
+                                    "detail page carried no date field - the BPK "
+                                    "template may have changed"
+                                ),
+                            )
+                        )
+                        continue
                     reg.enacted_date = dates.enacted
                     reg.promulgated_date = dates.promulgated
                     reg.effective_date = dates.effective
