@@ -308,12 +308,16 @@ def browser_candidates() -> list[str]:
 def is_browser_binary(path: str) -> bool:
     """True when `path` is an executable file named like a browser.
 
-    A name on the PATH is not proof of anything: whoever installed a tool
-    can put a file called `chrome` there. So a candidate found on the PATH
-    is only accepted when it carries one of the names we know and it can
-    actually be run.
+    The check is a name check plus an executable check, so what it rejects
+    is a *misnamed* binary: an unrelated executable, a directory that
+    carries a browser's name, or a file this user cannot run. It is not a
+    check on the program's contents - a program installed under a browser's
+    name passes it. That residual risk belongs to whoever installs
+    software on the machine, not to the name check.
     """
     if os.path.basename(path).lower() not in BROWSER_FILE_NAMES:
+        return False
+    if not os.path.isfile(path):
         return False
     return os.access(path, os.X_OK)
 
@@ -379,9 +383,20 @@ def write_digest_html(directory: Path, html: str) -> Path:
     return path
 
 
-def _stderr_text(failure: subprocess.CalledProcessError) -> str:
-    """What the browser said, as text."""
-    return (failure.stderr or b"").decode("utf-8", "replace")
+def _stderr_text(failure: BaseException) -> str:
+    """What the browser said, as text.
+
+    A failed run is reported as a `CalledProcessError` carrying the
+    captured stderr; an `OSError` - a browser that cannot be run at all -
+    carries no output. The captured output is bytes unless the run asked
+    for text, so both are handled.
+    """
+    stderr = getattr(failure, "stderr", None)
+    if not stderr:
+        return ""
+    if isinstance(stderr, bytes):
+        return stderr.decode("utf-8", "replace")
+    return str(stderr)
 
 
 def render(markdown_path: str, pdf_path: str) -> str:
@@ -410,16 +425,21 @@ def render(markdown_path: str, pdf_path: str) -> str:
                 check=True,
                 capture_output=True,
             )
-        except subprocess.CalledProcessError as failure:
+        except (subprocess.CalledProcessError, OSError) as failure:
             # A container without user namespaces cannot start the Chrome
             # sandbox. Try once more without it, and only then give up.
+            # The retry gets a profile of its own: a crashed first attempt
+            # can leave a stale singleton lock behind in the first one.
+            retry_profile = directory / "profile-retry"
+            retry_profile.mkdir()
+            retry_args = browser_args(out, html_path.as_uri(), retry_profile)
             try:
                 subprocess.run(
-                    [browser] + args + ["--no-sandbox"],
+                    [browser] + retry_args + ["--no-sandbox"],
                     check=True,
                     capture_output=True,
                 )
-            except subprocess.CalledProcessError as retry_failure:
+            except (subprocess.CalledProcessError, OSError) as retry_failure:
                 stderr = _stderr_text(retry_failure) or _stderr_text(failure)
                 raise SystemExit(
                     "The browser could not render the digest.\n%s" % stderr[-500:]

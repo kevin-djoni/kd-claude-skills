@@ -1,5 +1,6 @@
 """Offline tests for render_pdf.py. Never touches the network or a browser."""
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -199,6 +200,20 @@ class TestIsBrowserBinary(unittest.TestCase):
             path.chmod(0o755)
             self.assertFalse(is_browser_binary(str(path)))
 
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_a_browser_name_without_the_executable_bit_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "chrome"
+            path.write_text("#!/bin/sh\n", encoding="utf-8")
+            path.chmod(0o644)
+            self.assertFalse(is_browser_binary(str(path)))
+
+    def test_a_directory_named_like_a_browser_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "chrome"
+            path.mkdir()
+            self.assertFalse(is_browser_binary(str(path)))
+
 
 class TestBrowserArgs(unittest.TestCase):
     def _args(self):
@@ -217,6 +232,27 @@ class TestBrowserArgs(unittest.TestCase):
         self.assertIn("--disable-extensions", args)
         self.assertIn("--disable-background-networking", args)
         self.assertIn("--no-first-run", args)
+
+    def test_the_command_line_is_exactly_the_agreed_one(self):
+        out = Path("/tmp/out.pdf")
+        profile = Path("/tmp/profile")
+        self.assertEqual(
+            browser_args(out, "file:///tmp/digest.html", profile),
+            [
+                "--headless",
+                "--disable-gpu",
+                "--no-pdf-header-footer",
+                "--virtual-time-budget=8000",
+                "--disable-extensions",
+                "--disable-background-networking",
+                "--disable-sync",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--user-data-dir=" + str(profile),
+                "--print-to-pdf=" + str(out),
+                "file:///tmp/digest.html",
+            ],
+        )
 
 
 class TestHtmlEscaping(unittest.TestCase):
@@ -241,6 +277,13 @@ class TestWriteDigestHtml(unittest.TestCase):
             path = write_digest_html(Path(tmp), "<html></html>")
             self.assertEqual(path.stat().st_mode & 0o077, 0)
 
+    def test_the_html_is_written_as_utf8(self):
+        html = "<html><body>Regulasi &amp; 低谷</body></html>"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_digest_html(Path(tmp), html)
+            self.assertEqual(path.read_bytes(), html.encode("utf-8"))
+            self.assertEqual(path.read_text(encoding="utf-8"), html)
+
 
 class TestNoBrowser(unittest.TestCase):
     def test_a_machine_without_a_browser_is_told_so_plainly(self):
@@ -248,6 +291,93 @@ class TestNoBrowser(unittest.TestCase):
             with self.assertRaises(SystemExit) as caught:
                 render_pdf.render("nowhere.md", "nowhere.pdf")
         self.assertIn("No Chrome or Edge found", str(caught.exception))
+
+
+class TestSandboxRetry(unittest.TestCase):
+    """The retry chain of `render()`.
+
+    A render that fails is tried once more without the Chrome sandbox -
+    containers without user namespaces cannot start it - and a second
+    failure is reported to the user. No browser is launched here:
+    `subprocess.run` is patched out and stands in for the browser.
+    """
+
+    def _render_with(self, run):
+        """Render a one-line digest, with `run` standing in for the browser."""
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "digest.md"
+            source.write_text("# Digest\n", encoding="utf-8")
+            pdf = Path(tmp) / "digest.pdf"
+            with unittest.mock.patch.object(
+                render_pdf, "find_browser", lambda: "/fake/chrome"
+            ):
+                with unittest.mock.patch.object(render_pdf.subprocess, "run", run):
+                    render_pdf.render(str(source), str(pdf))
+
+    @staticmethod
+    def _fail_once_then_succeed(calls):
+        """A stand-in browser that fails once, then writes the PDF."""
+
+        def run(argv, **kwargs):
+            calls.append(list(argv))
+            if len(calls) == 1:
+                raise subprocess.CalledProcessError(1, argv, stderr=b"boom")
+            target = next(a for a in argv if a.startswith("--print-to-pdf="))
+            Path(target.split("=", 1)[1]).write_bytes(b"%PDF-1.4\n")
+            return subprocess.CompletedProcess(argv, 0)
+
+        return run
+
+    @staticmethod
+    def _profile_of(argv):
+        for arg in argv:
+            if arg.startswith("--user-data-dir="):
+                return arg.split("=", 1)[1]
+        return None
+
+    def test_a_failed_sandboxed_render_is_retried_without_the_sandbox(self):
+        calls = []
+        self._render_with(self._fail_once_then_succeed(calls))
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("--no-sandbox", calls[0])
+        self.assertEqual(calls[1][-1], "--no-sandbox")
+
+    def test_the_retry_uses_a_profile_of_its_own(self):
+        calls = []
+        self._render_with(self._fail_once_then_succeed(calls))
+        first = self._profile_of(calls[0])
+        second = self._profile_of(calls[1])
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertNotEqual(first, second)
+
+    def test_a_failed_retry_is_reported_with_the_browsers_own_words(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(list(argv))
+            raise subprocess.CalledProcessError(1, argv, stderr=b"the browser exploded")
+
+        with self.assertRaises(SystemExit) as caught:
+            self._render_with(run)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("the browser exploded", str(caught.exception))
+
+    def test_stderr_captured_as_text_is_read_too(self):
+        def run(argv, **kwargs):
+            raise subprocess.CalledProcessError(1, argv, stderr="the browser exploded")
+
+        with self.assertRaises(SystemExit) as caught:
+            self._render_with(run)
+        self.assertIn("the browser exploded", str(caught.exception))
+
+    def test_a_browser_that_cannot_be_run_is_reported_the_same_way(self):
+        def run(argv, **kwargs):
+            raise PermissionError("Permission denied")
+
+        with self.assertRaises(SystemExit) as caught:
+            self._render_with(run)
+        self.assertIn("The browser could not render the digest", str(caught.exception))
 
 
 if __name__ == "__main__":
