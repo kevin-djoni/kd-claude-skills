@@ -116,6 +116,15 @@ class TestParseDetailPage(unittest.TestCase):
     def test_missing_date_is_none_not_an_exception(self):
         self.assertIsNone(parse_detail_page("<html><body>nothing here</body></html>").effective)
 
+    def test_maps_each_label_to_its_own_date(self):
+        self.assertEqual(self.dates.enacted, "2026-08-24")
+        self.assertEqual(self.dates.promulgated, "2026-08-27")
+        self.assertEqual(self.dates.effective, "2026-08-27")
+
+    def test_rejects_impossible_calendar_dates(self):
+        self.assertIsNone(parse_indonesian_date("45 Agustus 2026"))
+        self.assertIsNone(parse_indonesian_date("31 Februari 2026"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,7 @@ from __future__ import annotations
 import html as html_lib
 import re
 from dataclasses import dataclass
+from datetime import date
 
 BPK_BASE = "https://peraturan.bpk.go.id"
 BPK_SEARCH = f"{BPK_BASE}/Search"
@@ -230,7 +231,10 @@ def parse_indonesian_date(text: str) -> str | None:
     month = _MONTHS_ID.get(month_name.lower())
     if not month:
         return None
-    return f"{int(year):04d}-{month:02d}-{int(day):02d}"
+    try:
+        return date(int(year), month, int(day)).isoformat()
+    except ValueError:
+        return None
 
 
 def parse_detail_page(doc: str) -> DetailDates:
