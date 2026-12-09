@@ -209,12 +209,8 @@ summary and product impact are Claude's job (see SKILL.md phase P1).
 from __future__ import annotations
 
 import html as html_lib
-import json
 import re
-import urllib.request
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
-from pathlib import Path
 
 BPK_BASE = "https://peraturan.bpk.go.id"
 BPK_SEARCH = f"{BPK_BASE}/Search"
@@ -698,16 +694,12 @@ In `id-hr-regulation-tracker/scripts/collect.py`, replace the import block with:
 ```python
 from __future__ import annotations
 
-import argparse
 import html as html_lib
-import json
 import re
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass
-from datetime import date, datetime, timedelta
-from pathlib import Path
+from dataclasses import dataclass
 ```
 
 - [ ] **Step 2: Write the failing test**
@@ -983,7 +975,23 @@ Expected: `ImportError: cannot import name 'apply_state'`.
 
 - [ ] **Step 3: Implement state, diff and the countdown**
 
-Append to `id-hr-regulation-tracker/scripts/collect.py`:
+First, extend the import block in `id-hr-regulation-tracker/scripts/collect.py` to:
+
+```python
+from __future__ import annotations
+
+import html as html_lib
+import json
+import re
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+```
+
+Then append the implementation:
 
 ```python
 # --------------------------------------------------------------------------
@@ -1211,7 +1219,24 @@ Expected: `ImportError: cannot import name 'main'`.
 
 - [ ] **Step 3: Implement the CLI**
 
-Append to `id-hr-regulation-tracker/scripts/collect.py`:
+First, extend the import block in `id-hr-regulation-tracker/scripts/collect.py` to:
+
+```python
+from __future__ import annotations
+
+import argparse
+import html as html_lib
+import json
+import re
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import asdict, dataclass
+from datetime import date
+from pathlib import Path
+```
+
+Then append the implementation:
 
 ```python
 # --------------------------------------------------------------------------
