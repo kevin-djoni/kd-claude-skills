@@ -1202,10 +1202,23 @@ Then append the implementation:
 # --------------------------------------------------------------------------
 
 
-def load_state(path) -> dict:
-    """Read state; a missing or corrupt file yields a fresh empty state.
+def _quarantine(file_path: Path) -> None:
+    """Move an unusable state file aside, never overwriting an earlier one."""
+    target = file_path.with_name(file_path.name + ".corrupt")
+    index = 1
+    while target.exists():
+        target = file_path.with_name(f"{file_path.name}.corrupt.{index}")
+        index += 1
+    try:
+        file_path.replace(target)
+    except OSError:
+        pass
 
-    A corrupt file is renamed aside rather than deleted, so the next save
+
+def load_state(path) -> dict:
+    """Read state; a missing or unusable file yields a fresh empty state.
+
+    An unusable file is renamed aside rather than deleted, so the next save
     cannot silently destroy the history it held.
     """
     file_path = Path(path)
@@ -1215,22 +1228,20 @@ def load_state(path) -> dict:
     try:
         data = json.loads(file_path.read_text(encoding="utf-8"))
     except (ValueError, OSError):
-        try:
-            file_path.replace(file_path.with_name(file_path.name + ".corrupt"))
-        except OSError:
-            pass
+        _quarantine(file_path)
         return empty
     if not isinstance(data, dict):
+        _quarantine(file_path)
         return empty
     data.setdefault("version", 1)
     data.setdefault("last_run", None)
     seen = data.get("seen")
     if not isinstance(seen, dict):
-        data["seen"] = {}
-    else:
-        data["seen"] = {
-            bpk_id: meta for bpk_id, meta in seen.items() if isinstance(meta, dict)
-        }
+        _quarantine(file_path)
+        return empty
+    data["seen"] = {
+        bpk_id: meta for bpk_id, meta in seen.items() if isinstance(meta, dict)
+    }
     return data
 
 
@@ -1552,9 +1563,8 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
     args = parser.parse_args(argv)
 
     today = date.today()
-    if args.years.strip():
-        years = [int(part) for part in args.years.split(",") if part.strip()]
-    else:
+    years = [int(part) for part in args.years.split(",") if part.strip()]
+    if not years:
         years = [today.year, today.year - 1]
 
     state = load_state(args.state)
