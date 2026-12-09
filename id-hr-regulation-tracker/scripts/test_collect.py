@@ -37,6 +37,14 @@ class TestKindNumberYear(unittest.TestCase):
         self.assertIsNone(number)
         self.assertIsNone(year)
 
+    def test_composite_number_keeps_its_dot_separated_segments(self):
+        kind, number, year = parse_kind_number_year(
+            "Peraturan Menteri Keuangan Nomor 168/PMK.05/2015"
+        )
+        self.assertEqual(kind, "Peraturan Menteri Keuangan")
+        self.assertEqual(number, "168/PMK.05")
+        self.assertEqual(year, "2015")
+
 
 class TestParseListPage(unittest.TestCase):
     @classmethod

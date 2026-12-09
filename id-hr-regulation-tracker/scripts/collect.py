@@ -122,14 +122,16 @@ _STATUS_REG_RE = re.compile(
 )
 _MODAL_START = re.compile(r'<div class="modal fade" id="abstrak-(\d+)"')
 _LI_RE = re.compile(r"<li>(.*?)</li>", re.S)
-# shortcut: the number group stops at the first dot, so a composite citation like
-# "168/PMK.05/2015" yields only "168/PMK". Upgrade to a dot-tolerant pattern if
-# BPK starts rendering dot-separated composite numbers on the kind line.
+# A composite citation ("168/PMK.05/2015") keeps its dot-separated segments and
+# takes its year from the last segment of the number; the "Nomor 12 Tahun 2026"
+# form keeps taking its year from the trailing text.
 _KIND_NUM_YEAR = re.compile(
-    r"^(?P<kind>[^\n]+?)\s+(?:Nomor|No\.)\s*(?P<number>[0-9]+(?:/[A-Za-z0-9]+)*)"
-    r"(?P<rest>.*?)\b(?P<year>(?:19|20)\d{2})\b",
+    r"^(?P<kind>[^\n]+?)\s+(?:Nomor|No\.)\s*"
+    r"(?P<number>[0-9]+(?:/[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)*)"
+    r"(?P<rest>.*)$",
     re.IGNORECASE | re.DOTALL,
 )
+_YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
 
 
 def _text(fragment: str) -> str:
@@ -152,7 +154,19 @@ def parse_kind_number_year(text: str) -> tuple[str, str | None, str | None]:
     if not match:
         return (text.strip(), None, None)
     kind = match.group("kind").strip(" -–—,")
-    return (kind, match.group("number"), match.group("year"))
+    number = match.group("number")
+    parts = number.split("/")
+    year = None
+    if len(parts) > 1 and _YEAR_RE.fullmatch(parts[-1]):
+        year = parts[-1]
+        number = "/".join(parts[:-1])
+    else:
+        found = _YEAR_RE.search(match.group("rest"))
+        if found:
+            year = found.group(0)
+    if year is None:
+        return (text.strip(), None, None)
+    return (kind, number, year)
 
 
 def _abstracts(doc: str) -> dict[str, str]:
