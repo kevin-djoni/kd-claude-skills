@@ -1985,8 +1985,8 @@ list of clients - the scope is fixed by `references/scope.md`.
 python scripts/collect.py
 ```
 
-Read the JSON it prints. Keys: `run_date`, `sources_ok`, `errors`, `new`,
-`due_soon`, `stats`.
+Read the JSON it prints. Keys: `run_date`, `first_run`, `sources_ok`, `errors`,
+`new`, `due_soon`, `stats`.
 
 **If `sources_ok` is false**, read `errors` and state plainly in the digest
 which source failed and why. Never present "the source was down" as "no new
@@ -2053,6 +2053,12 @@ then unconfirmed signals.
 `due_soon` entries carry `days_until` and `window` - put `window: "90"`
 entries in the 30-90 section, and call out `window: "30"` and `window: "7"`
 entries explicitly as urgent.
+
+**If `first_run` is true**, this is the initial backfill: every regulation
+ever published is "new", which is hundreds of items and useless as a digest.
+Report only the entries whose `status` is `belum_berlaku` (not yet in force),
+under a "perluDipantau / worth watching" heading, and say plainly that this
+was the initial backfill so the reader knows the rest was seeded silently.
 
 If there is genuinely nothing new, say so plainly in one line - and still
 state the run date and that the sources were reachable.
