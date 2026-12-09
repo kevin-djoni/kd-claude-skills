@@ -73,6 +73,13 @@ parser that silently returns nothing is worse than no parser.
 Each portal below was reachable on 2026-12-09; the paths are the listing
 pages, not the home pages, so the reader lands on regulations directly.
 
+**Checked on 2026-12-09.** All six portals answered, except that
+`bpjsketenagakerjaan.go.id` returned HTTP 502 on the second of two requests.
+JDIH Kemnaker was ahead of the BPK index by one rule: Permenaker 18/2026 was
+published on the ministry's own site and had not been indexed by BPK. The
+newest entries on the other portals were out of scope or out of window - see
+`references/sample-digest.md` for a worked example.
+
 ### JDIH Kementerian Ketenagakerjaan
 
 `https://jdih.kemnaker.go.id/peraturan`
@@ -80,6 +87,12 @@ pages, not the home pages, so the reader lands on regulations directly.
 Covers jam kerja dan lembur, pengupahan, PKWT/PKW, PHK, and cuti. The
 ministry's article feed (`https://jdih.kemnaker.go.id/artikel`) publishes
 interpretation and news ahead of the regulation being indexed.
+
+The listing is rendered by JavaScript, so a plain fetch returns the shell
+without the rows. The rule itself is still reachable - the document lives at
+`https://jdih.kemnaker.go.id/asset/data_puu/<year>pmnaker<number>.pdf`, and
+`https://jdih.kemnaker.go.id/peraturan/detail/<id>/<slug>` carries the title,
+the date and the ministry's own summary.
 
 ### JDIH Kementerian Keuangan
 
@@ -153,8 +166,8 @@ One query per domain:
 - `perubahan PHK 2026`
 
 `surf aimode` is Google AI Mode - no login needed, and it handles Indonesian
-queries well. Do **not** use the built-in `WebSearch` tool: it is flagged as
-unreliable in this library.
+queries well. It is the preferred tool; the built-in `WebSearch` is the
+last resort.
 
 > **Broken on this machine (checked 2026-12-09).** `surf aimode --timeout 60
 > "..."` fails with
@@ -169,7 +182,10 @@ unreliable in this library.
 >
 > `surf gemini` runs without erroring, but it can hand back an empty body -
 > check that there is text before you use it, and say in the digest which
-> tool you used.
+> tool you used. On 2026-12-09 it returned an empty body for every query, so
+> the built-in `WebSearch` ran the six queries instead. It surfaced the same
+> ministry rule the portal sweep had found, and no rule the portals and the
+> BPK index did not already carry.
 
 BPK lags publication by days to weeks, so this tier exists to catch rules
 that have been announced but not yet indexed. Everything found here goes into

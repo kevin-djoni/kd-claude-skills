@@ -7,6 +7,7 @@ summary and product impact are Claude's job (see SKILL.md phase P1).
 from __future__ import annotations
 
 import argparse
+import calendar
 import html as html_lib
 import json
 import re
@@ -30,6 +31,56 @@ MAX_PAGES_PER_QUERY = 120
 REQUEST_DELAY = 0.05
 MAX_ERRORS_REPORTED = 20
 COUNTDOWN_WINDOWS = (90, 30, 7)
+
+# The reporting window. A regulation is reported when it takes effect between
+# one month before and six months after the run date: recent enough to act
+# on, close enough to plan for. A rule outside the window is remembered but
+# not offered, so it is reported when it enters the window.
+WINDOW_BACK_MONTHS = 1
+WINDOW_FORWARD_MONTHS = 6
+
+# BPK's own subject categories. The tracker reports only regulations that
+# concern employment, pay, income tax or social security. Anything else -
+# customs, transport tariffs, village funds, state apparatus - is out of
+# scope for an HCM product, whatever its ministry.
+SCOPE_CATEGORIES = (
+    "Ketenagakerjaan",
+    "Honorarium, Gaji, Penghasilan, Uang Kehormatan, Tunjangan, Penghargaan, Hak Lainnya",
+    "Asuransi",
+    "Hak Asasi Manusia",
+    "Kesehatan",
+)
+
+# Some payroll rules are filed by BPK under aid or guidance categories - the
+# wage-subsidy guidelines for the graduate internship programme among them -
+# and income tax rules are filed under several. The subject catches them; the
+# category alone would lose them.
+SCOPE_SUBJECT_RE = re.compile(
+    r"subsidi gaji|subsidi upah|pemberian bantuan pemerintah|"
+    r"pajak penghasilan|jaminan sosial|"
+    r"jaminan kecelakaan kerja|jaminan kematian|iuran jaminan|"
+    r"\bjam kerja\b|\blembur\b|\bcuti\b|\bphk\b|\bpkwt\b|"
+    r"upah minimum|uang kerja|tunjangan hari raya|gaji ketiga belas|"
+    r"alih daya|pekerja migran|\bpensiun\b",
+    re.IGNORECASE,
+)
+
+# Income tax on capital gains - crypto assets and gold - is not employment
+# tax, but those titles carry "Pajak Penghasilan" too.
+SCOPE_SUBJECT_EXCLUDE_RE = re.compile(
+    r"aset kripto|emas perhiasan|emas batangan|usaha bulion", re.IGNORECASE
+)
+
+# Rules about the state's own employees - performance allowances, leadership
+# entitlements, teaching appointments - bind civil servants, not private
+# employers. BPK files them under the same payroll categories as the rules
+# that do bind, so the title is what tells them apart.
+STATE_APPARATUS_RE = re.compile(
+    r"tunjangan kinerja|hak keuangan|fasilitas lainnya|aparatur|"
+    r"\bpegawai\b|\bguru\b|\bdosen\b|\bhakim\b|polisi|\btni\b|"
+    r"administrasi negara|badan kepegawaian|deputi|kepla badan",
+    re.IGNORECASE,
+)
 
 
 # --------------------------------------------------------------------------
@@ -295,11 +346,30 @@ OUT_OF_SCOPE_PATTERNS = (
 
 
 def in_scope(reg: Reg) -> bool:
-    """True when the regulation can bind a private-sector employer."""
-    return not any(
+    """True when the regulation concerns a private-sector employer's people.
+
+    Two tests. The instrument must be a central-government one, and it must
+    sit in a subject category that concerns employment, pay, tax or social
+    security. Customs, transport tariffs, village funds and the rest are not
+    the business of an HCM product.
+
+    A regulation with no category is kept. It is not known to be off-topic,
+    and a rule that cannot be placed is the rule most likely to matter.
+    """
+    if any(
         re.search(pattern, reg.kind, re.IGNORECASE)
         for pattern in OUT_OF_SCOPE_PATTERNS
-    )
+    ):
+        return False
+    title = reg.title or ""
+    if STATE_APPARATUS_RE.search(title):
+        return False
+    if reg.category and reg.category in SCOPE_CATEGORIES:
+        return True
+    if SCOPE_SUBJECT_RE.search(title) and not SCOPE_SUBJECT_EXCLUDE_RE.search(title):
+        return True
+    # A regulation with no category is kept: it is not known to be off-topic.
+    return not reg.category
 
 
 # --------------------------------------------------------------------------
@@ -576,6 +646,49 @@ def days_until(effective: str | None, today: date) -> int | None:
     return (target - today).days
 
 
+def _shift_month(day: date, months: int) -> date:
+    """Shift a date by whole months, clamping the day to the target month."""
+    total = day.year * 12 + (day.month - 1) + months
+    year, month = divmod(total, 12)
+    month += 1
+    last = calendar.monthrange(year, month)[1]
+    return date(year, month, min(day.day, last))
+
+
+def report_window(
+    today: date,
+    back: int = WINDOW_BACK_MONTHS,
+    forward: int = WINDOW_FORWARD_MONTHS,
+) -> tuple[date, date]:
+    """The reporting window: first day of the month before, last of the month after."""
+    start = _shift_month(today, -back).replace(day=1)
+    end = _shift_month(today, forward)
+    last = calendar.monthrange(end.year, end.month)[1]
+    return start, date(end.year, end.month, last)
+
+
+def in_report_window(
+    effective: str | None,
+    promulgated: str | None,
+    start: date,
+    end: date,
+) -> bool:
+    """True when the regulation takes effect inside the reporting window.
+
+    A regulation with no effective date is placed by its promulgation date. One
+    with neither date is kept: an undated rule cannot be shown to fall outside
+    the window, and dropping it would hide the rule that most needs watching.
+    """
+    iso = effective or promulgated
+    if not iso:
+        return True
+    try:
+        when = date.fromisoformat(iso)
+    except (ValueError, TypeError):
+        return True
+    return start <= when <= end
+
+
 def due_windows(days: int | None, notified: set[str]) -> list[str]:
     """Countdown windows that apply now and have not fired before.
 
@@ -604,9 +717,21 @@ def derive_status(effective_date: str | None, today: date) -> str:
 
 
 def diff(results: list[Reg], state: dict, today: date):
-    """Split results into (newly seen, due soon). Pure - does not mutate state."""
+    """Split results into (not yet offered, due soon). Pure - does not mutate state.
+
+    "Not yet offered" is not the same as "not yet seen": a rule that fell
+    outside the reporting window is remembered but never offered, so it is
+    still reported once it enters the window.
+    """
     seen = state.get("seen", {})
-    new_items = [reg for reg in results if reg.bpk_id not in seen]
+    new_items = []
+    for reg in results:
+        meta = seen.get(reg.bpk_id)
+        # A rule missing from the state is new. A rule already in it is new
+        # only if it was held back by the reporting window. A rule in a state
+        # written before the window existed counts as reported.
+        if meta is None or not meta.get("offered", True):
+            new_items.append(reg)
 
     effective: dict[str, str | None] = {
         bpk_id: meta.get("effective_date") for bpk_id, meta in seen.items()
@@ -658,8 +783,18 @@ def diff(results: list[Reg], state: dict, today: date):
     return new_items, due_soon
 
 
-def apply_state(state: dict, results: list[Reg], due_soon: list[dict], today: date) -> None:
-    """Record newly seen items and mark fired countdown windows. Additive only."""
+def apply_state(
+    state: dict,
+    results: list[Reg],
+    due_soon: list[dict],
+    today: date,
+    offered_ids: set[str] | None = None,
+) -> None:
+    """Record newly seen items and mark fired countdown windows. Additive only.
+
+    `offered_ids` names the rules actually handed to the digest. A rule outside
+    it stays un-offered, so it is reported when it enters the reporting window.
+    """
     seen = state.setdefault("seen", {})
     for reg in results:
         meta = seen.setdefault(
@@ -678,6 +813,10 @@ def apply_state(state: dict, results: list[Reg], due_soon: list[dict], today: da
         # The stored status is the derived one; the list page's relative prose
         # ("Berlaku mulai 3 bulan yang lalu") means nothing once read back.
         meta["status"] = derive_status(meta.get("effective_date"), today)
+        if offered_ids is None:
+            meta["offered"] = True
+        else:
+            meta["offered"] = reg.bpk_id in offered_ids
     for item in due_soon:
         meta = seen.get(item["bpk_id"])
         if not meta:
@@ -802,7 +941,29 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
                     reg.effective_date = dates.effective
 
     new_items, due_soon = diff(scoped, state, today)
-    apply_state(state, scoped, due_soon, today)
+    window_start, window_end = report_window(today)
+    candidates = len(new_items)
+    new_items = [
+        reg
+        for reg in new_items
+        if in_report_window(
+            reg.effective_date, reg.promulgated_date, window_start, window_end
+        )
+    ]
+    due_candidates = len(due_soon)
+    due_soon = [
+        item
+        for item in due_soon
+        if in_report_window(item.get("effective_date"), None, window_start, window_end)
+    ]
+    apply_state(
+        state,
+        scoped,
+        due_soon,
+        today,
+        offered_ids={reg.bpk_id for reg in new_items}
+        | {item["bpk_id"] for item in due_soon},
+    )
     # A newly discovered rule is reported once, under "not yet in force",
     # which already shows its countdown. apply_state has consumed its
     # countdown window, so dropping it here does not make it re-fire.
@@ -822,6 +983,11 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
             "raw_rows": len(raw_results),
             "unique": len(unique_results),
             "in_scope": len(scoped),
+            "out_of_topic": len(unique_results) - len(scoped),
+            "uncategorised": sum(1 for reg in unique_results if not reg.category),
+            "window_start": window_start.isoformat(),
+            "window_end": window_end.isoformat(),
+            "excluded_by_window": candidates - len(new_items) + due_candidates - len(due_soon),
         },
     }
     # A redirected Windows stdout uses the ANSI code page, which mangles the

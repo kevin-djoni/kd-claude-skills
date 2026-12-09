@@ -26,6 +26,33 @@ regulation's type field.
 If a rule needs interpretation to decide whether it applies, it is **not** a
 mechanical exclusion - it belongs in phase P1 triage below.
 
+### Subject filter - also applied by `collect.py`
+
+A rule can be central, current, and still be about something this tracker does
+not care about - customs duties, transport tariffs, village funds. The subject
+filter drops those before triage. It is three tests, in this order:
+
+1. **The state's own employees.** A rule about performance allowances, the
+   apparatus, teaching appointments or leadership entitlements binds civil
+   servants, not private employers. BPK files these under the same payroll
+   categories as the rules that do bind, so the title is what tells them
+   apart - `STATE_APPARATUS_RE` in `scripts/collect.py`.
+2. **The subject category.** In scope: `Ketenagakerjaan`, `Honorarium, Gaji,
+   Penghasilan, Uang Kehormatan, Tunjangan, Penghargaan, Hak Lainnya`,
+   `Asuransi` (the JKK / JKM / JHT contribution rules live there),
+   `Hak Asasi Manusia` (disability quotas) and `Kesehatan` (occupational
+   safety). Everything else is out unless the subject test below catches it.
+3. **The subject keyword.** Some payroll rules are filed under aid or guidance
+   categories - the wage-subsidy guidelines for the graduate internship
+   programme among them - and income tax rules are filed under several
+   categories. `SCOPE_SUBJECT_RE` catches them by title.
+
+Two notes on the subject keyword. Income tax on capital gains - crypto
+assets and gold - is not employment tax, but those titles also carry "Pajak
+Penghasilan", so `SCOPE_SUBJECT_EXCLUDE_RE` removes them. And a rule with no
+category at all is kept: it is not known to be off-topic, and a rule that
+cannot be placed is the rule most likely to matter.
+
 ## 2. Materiality rubric - applied by Claude in phase P1
 
 The question is not "is this about HR" but "does this change anything we
@@ -67,6 +94,12 @@ A rule that touches none of the four domains - a customs tariff, a village
 fund rule - renders its domain as `—`. It still needs a materiality verdict,
 and it still belongs in a section; the dash says "no HR domain", not
 "unknown".
+
+The four tags are controlled vocabulary: they read the same in the English
+section and the Bahasa Indonesia one, so the two sections stay comparable
+line for line. The materiality verdict (`MATERIAL`, `INFORMATIONAL`) is
+controlled vocabulary for the same reason. Everything else - summaries,
+impacts, section headings - is written in the language of its section.
 
 ### What makes a rule material
 

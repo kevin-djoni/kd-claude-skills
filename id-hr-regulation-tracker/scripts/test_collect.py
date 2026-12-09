@@ -169,6 +169,84 @@ def _reg(kind: str) -> Reg:
     )
 
 
+def _subject_reg(kind: str, category: str, title: str) -> Reg:
+    return Reg(
+        bpk_id="1", url="https://example.test/1", kind=kind, number="1", year="2026",
+        title=title, abstract="", status_text="", category=category, status_reg="",
+    )
+
+
+class TestSubjectScope(unittest.TestCase):
+    """Only regulations about payroll, HR, time and attendance, or social
+    security are reported."""
+
+    def test_a_customs_rule_is_out_of_scope(self):
+        reg = _subject_reg(
+            "Peraturan Menteri Keuangan",
+            "Bea Cukai, Ekspor-Impor, Kepabeanan",
+            "Perubahan atas PMK 190/PMK.04/2022 tentang Pengeluaran Barang Impor untuk Dipakai",
+        )
+        self.assertFalse(in_scope(reg))
+
+    def test_an_urban_transport_tariff_is_out_of_scope(self):
+        reg = _subject_reg(
+            "Peraturan Menteri Keuangan",
+            "PNBP / Penerimaan Negara Bukan Pajak",
+            "Jenis dan Tarif atas PNBP atas Layanan Angkutan Perkotaan dengan Buy The Service",
+        )
+        self.assertFalse(in_scope(reg))
+
+    def test_a_village_fund_rule_is_out_of_scope(self):
+        reg = _subject_reg(
+            "Peraturan Menteri Keuangan", "Desa",
+            "Tata Cara Penundaan dan/atau Pemotongan Dana Alokasi Umum dalam Alokasi Dana Desa",
+        )
+        self.assertFalse(in_scope(reg))
+
+    def test_a_labour_rule_is_in_scope(self):
+        reg = _subject_reg(
+            "Peraturan Menteri Ketenagakerjaan", "Ketenagakerjaan",
+            "Tata Cara Pengawasan Ketenagakerjaan",
+        )
+        self.assertTrue(in_scope(reg))
+
+    def test_a_state_allowance_rule_is_out_of_scope(self):
+        reg = _subject_reg(
+            "Peraturan Menteri Keuangan",
+            "Honorarium, Gaji, Penghasilan, Uang Kehormatan, Tunjangan, Penghargaan, Hak Lainnya",
+            "Pemberian Tunjangan Kinerja Pegawai di Lingkungan Kementerian Energi",
+        )
+        self.assertFalse(in_scope(reg))
+
+    def test_a_wage_subsidy_rule_is_in_scope_whatever_its_category(self):
+        reg = _subject_reg(
+            "Peraturan Ketenagakerjaan", "Standar / Pedoman",
+            "Perubahan Ketiga atas PM 8/2025 tentang Pedoman Pemberian Bantuan Pemerintah",
+        )
+        self.assertTrue(in_scope(reg))
+
+    def test_income_tax_on_crypto_is_out_of_scope(self):
+        reg = _subject_reg(
+            "Peraturan Menteri Keuangan", "Perpajakan",
+            "Pajak Pertambahan Nilai dan Pajak Penghasilan atas Transaksi Perdagangan Aset Kripto",
+        )
+        self.assertFalse(in_scope(reg))
+
+    def test_income_tax_withholding_is_in_scope(self):
+        reg = _subject_reg(
+            "Peraturan Menteri Keuangan", "Perpajakan",
+            "Pajak Penghasilan Pasal 21 atas Penghasilan yang Diterima Peserta Program Magang",
+        )
+        self.assertTrue(in_scope(reg))
+
+    def test_a_rule_with_no_category_is_kept(self):
+        reg = _subject_reg(
+            "Peraturan Menteri Ketenagakerjaan", "",
+            "Tata Cara Pengawasan Ketenagakerjaan",
+        )
+        self.assertTrue(in_scope(reg))
+
+
 class TestScopeFilter(unittest.TestCase):
     def test_central_private_sector_rules_are_in_scope(self):
         self.assertTrue(in_scope(_reg("Peraturan Menteri Ketenagakerjaan")))
@@ -313,6 +391,7 @@ class TestFetchAll(unittest.TestCase):
 
 
 from collect import apply_state, days_until, diff, due_windows, reg_payload  # noqa: E402
+from collect import in_report_window, report_window  # noqa: E402
 
 
 def _make_reg(bpk_id: str, effective: str | None = None) -> Reg:
@@ -683,7 +762,88 @@ import io  # noqa: E402
 from collect import MAX_ERRORS_REPORTED, main  # noqa: E402
 
 
+class TestReportWindow(unittest.TestCase):
+    """A regulation is reported when it takes effect between one month
+    before and six months after the run date."""
+
+    def test_the_window_spans_one_month_back_to_six_months_ahead(self):
+        start, end = report_window(date(2026, 12, 9))
+        self.assertEqual(start, date(2026, 11, 1))
+        self.assertEqual(end, date(2027, 6, 30))
+
+    def test_a_rule_is_placed_by_its_effective_date(self):
+        start, end = report_window(date(2026, 12, 9))
+        self.assertTrue(in_report_window("2026-12-17", None, start, end))
+        self.assertTrue(in_report_window("2027-06-30", None, start, end))
+        self.assertFalse(in_report_window("2026-10-28", None, start, end))
+        self.assertFalse(in_report_window("2027-07-01", None, start, end))
+
+    def test_a_rule_with_no_effective_date_is_placed_by_its_promulgation_date(self):
+        start, end = report_window(date(2026, 12, 9))
+        self.assertTrue(in_report_window(None, "2026-11-20", start, end))
+        self.assertFalse(in_report_window(None, "2026-09-21", start, end))
+
+    def test_an_undated_rule_is_never_excluded(self):
+        start, end = report_window(date(2026, 12, 9))
+        self.assertTrue(in_report_window(None, None, start, end))
+
+
+class TestHeldBackRules(unittest.TestCase):
+    """A rule outside the window is remembered but not reported, so it is
+    still reported once it enters the window."""
+
+    def test_a_rule_held_back_by_the_window_is_reported_when_it_enters_it(self):
+        state = {"version": 1, "last_run": None, "seen": {}}
+        reg = _make_reg("555", effective="2026-12-17")
+        today = date(2026, 12, 9)
+
+        new_items, _ = diff([reg], state, today)
+        self.assertEqual(len(new_items), 1)
+
+        # The digest declines it, so it is remembered as not offered.
+        apply_state(state, [reg], [], today, offered_ids=set())
+        self.assertFalse(state["seen"]["555"]["offered"])
+
+        new_items_again, _ = diff([reg], state, today)
+        self.assertEqual(len(new_items_again), 1)
+
+        # Once the window covers it, it is offered and not repeated.
+        apply_state(state, [reg], [], today, offered_ids={"555"})
+        self.assertTrue(state["seen"]["555"]["offered"])
+        new_items_third, _ = diff([reg], state, today)
+        self.assertEqual(new_items_third, [])
+
+    def test_a_rule_in_a_state_written_before_the_window_counts_as_reported(self):
+        state = {
+            "version": 1, "last_run": None,
+            "seen": {
+                "666": {"title": "t", "kind": "k", "status": "",
+                        "effective_date": "2026-12-17", "notified_windows": []},
+            },
+        }
+        reg = _make_reg("666", effective="2026-12-17")
+        new_items, _ = diff([reg], state, date(2026, 12, 9))
+        self.assertEqual(new_items, [])
+
+
 class TestEndToEnd(unittest.TestCase):
+    """The whole pipeline, offline.
+
+    The reporting window is opened wide here: the captured fixture pages carry
+    fixed 2026 dates, and this test is about the payload, not the window.
+    TestReportWindow covers the window itself.
+    """
+
+    def setUp(self):
+        self._window = collect.report_window
+        collect.report_window = lambda today, back=0, forward=0: (
+            date(1970, 1, 1),
+            date(2100, 1, 1),
+        )
+
+    def tearDown(self):
+        collect.report_window = self._window
+
     def test_stdout_is_forced_to_utf8(self):
         list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
         detail_doc = (FIXTURES / "bpk_detail_page.html").read_text(encoding="utf-8", errors="replace")

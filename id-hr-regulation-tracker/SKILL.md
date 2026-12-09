@@ -67,6 +67,15 @@ Read the JSON it prints. Keys: `run_date`, `first_run`, `sources_ok`, `errors`,
 which source failed and why. Never present "the source was down" as "no new
 regulations".
 
+**The reporting window.** The collector reports only regulations that take
+effect between one month before and six months after the run date - the
+months either side of the current one. The payload carries the window it
+used in `stats.window_start` and `stats.window_end`, and how many
+regulations it left out in `stats.excluded_by_window`. A regulation outside
+the window is recorded but not reported, and is reported when it enters the
+window; the window never hides a regulation permanently. State the window in
+the digest, in both languages.
+
 ### P1 - Triage
 
 For every entry in `new` and `due_soon`:
@@ -77,9 +86,14 @@ For every entry in `new` and `due_soon`:
    means no hint: classify the entry yourself.
 2. Classify applicability using the mechanical exclusions already applied by
    the collector, plus your judgement - some rules that look central still
-   bind only one sector or only the civil service.
+   bind only one sector or only the civil service. The collector has already
+   dropped the rules that are not about payroll, HR, time and attendance or
+   social security, and those about the state's own employees; see
+   `references/scope.md` for the subject filter.
 3. Assign a materiality verdict using the rubric in `references/scope.md`.
-4. Write a 2-3 line summary in Bahasa Indonesia, then 2-3 lines in English.
+4. Write the summary twice: 2-3 lines of English for the English section, and
+   2-3 baris of Bahasa Indonesia for the Bahasa Indonesia section. The two
+   carry the same facts - not a literal translation of each other.
 
 Both lists carry the fields the digest has to print:
 
@@ -120,6 +134,11 @@ digest: name the portal and what went wrong. Never present a portal you
 could not read as "no signals found"; that is the confusion the collector's
 `sources_ok` check exists to prevent.
 
+A rule that came from a portal rather than the BPK index carries the portal
+as a fourth field on its status line - `In force since <date> · <domain> ·
+MATERIAL · JDIH Kemnaker`. The reader needs to know it will not be found in
+BPK.
+
 ### P3 - Web sweep
 
 Run the tier-3 `surf aimode` queries in `references/sources.md`. This catches
@@ -127,8 +146,13 @@ rules announced but not yet indexed by BPK.
 
 **If `surf aimode` cannot run**, fall back to `surf gemini` with the same
 queries and say in the digest which tool you used. If neither tool returns
-usable text, say the web sweep did not run. Never present a dead sweep as
-"no signals found".
+usable text, run the same queries with the built-in `WebSearch` tool. If that
+also returns nothing usable, say the web sweep did not run. Never present a
+dead sweep as "no signals found".
+
+Name the tool that produced the result in the digest. This tier is the
+early-warning tier: a reader who cannot tell which tool ran cannot judge how
+much a "no signals found" result is worth.
 
 Anything you find here goes **only** into the unconfirmed signals section. It
 is not actionable until verified against an official source.
@@ -136,83 +160,147 @@ is not actionable until verified against an official source.
 ### P4 - Compose the digest
 
 ```
-📋 Indonesian HR Regulation Digest — <tanggal>
-📋 Ringkasan Regulasi SDM Indonesia
+🔖 ENGLISH VERSION
 
-🔴 BELUM BERLAKU — perlu tindakan / NOT YET IN FORCE — action required
-   <jenis> <nomor>/<tahun> · "<judul>"
-   Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
+📋 Indonesian HR Regulation Digest — <date>
+
+Reporting window: regulations taking effect between <window_start> and
+<window_end>. Regulations outside this period are not reported; they are
+recorded and reported when they enter the window.
+
+🔴 NOT YET IN FORCE — action required (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
    Effective <date> (<n> days left) · <domain> · MATERIAL
-   Ringkasan: <2-3 baris>
    Summary: <2-3 lines>
-   Dampak: <apa yang berubah di produk>
    Impact: <what changes in the product>
-   <link>
+   Link: <link>
 
-🔴 SUDAH BERLAKU — perlu tindakan / ALREADY IN FORCE — action required
-   <jenis> <nomor>/<tahun> · "<judul>"
-   Berlaku sejak <tanggal> · <domain> · MATERIAL
+🔴 ALREADY IN FORCE — action required (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
    In force since <date> · <domain> · MATERIAL
-   Ringkasan: <2-3 baris>
    Summary: <2-3 lines>
-   Dampak: <apa yang berubah di produk>
    Impact: <what changes in the product>
-   <link>
+   Link: <link>
 
-🟠 30–90 hari / 30–90 days
-   <jenis> <nomor>/<tahun> · "<judul>"
-   Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
+🟠 30–90 days (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
    Effective <date> (<n> days left) · <domain> · MATERIAL
-   Ringkasan: <2-3 baris>
    Summary: <2-3 lines>
-   Dampak: <apa yang berubah di produk>
    Impact: <what changes in the product>
-   <link>
+   Link: <link>
 
-⚠️ ≤30 hari / ≤30 days
-   <jenis> <nomor>/<tahun> · "<judul>"
-   Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
+⚠️ ≤30 days (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
    Effective <date> (<n> days left) · <domain> · MATERIAL
-   Ringkasan: <2-3 baris>
    Summary: <2-3 lines>
-   Dampak: <apa yang berubah di produk>
    Impact: <what changes in the product>
-   <link>
+   Link: <link>
 
-🔴 ≤7 hari / ≤7 days
-   <jenis> <nomor>/<tahun> · "<judul>"
-   Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
+🔴 ≤7 days (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
    Effective <date> (<n> days left) · <domain> · MATERIAL
-   Ringkasan: <2-3 baris>
    Summary: <2-3 lines>
-   Dampak: <apa yang berubah di produk>
    Impact: <what changes in the product>
-   <link>
+   Link: <link>
 
-⚪ Informasi saja / Informational only
-   <jenis> <nomor>/<tahun> · "<judul>"
-   Ringkasan: <2-3 baris>
+⚪ Informational only (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
    Summary: <2-3 lines>
-   <link>
+   Link: <link>
 
-🔎 Sinyal belum dikonfirmasi / Unconfirmed signals
-   <item> — <source> — belum diverifikasi / not yet verified
+🔎 Unconfirmed signals (<count>)
+   <item> — <source> — not yet verified
+
+🔖 VERSI BAHASA INDONESIA
+
+📋 Ringkasan Regulasi SDM Indonesia — <tanggal>
+
+Jendela pelaporan: peraturan yang berlaku antara <window_start> dan
+<window_end>. Peraturan di luar rentang ini tidak dilaporkan; peraturan
+tersebut dicatat dan dilaporkan ketika memasuki jendela pelaporan.
+
+🔴 BELUM BERLAKU — perlu tindakan (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
+   Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
+   Ringkasan: <2-3 baris>
+   Dampak: <apa yang berubah di produk>
+   Link: <link>
+
+🔴 SUDAH BERLAKU — perlu tindakan (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
+   Berlaku sejak <tanggal> · <domain> · MATERIAL
+   Ringkasan: <2-3 baris>
+   Dampak: <apa yang berubah di produk>
+   Link: <link>
+
+🟠 30–90 hari (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
+   Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
+   Ringkasan: <2-3 baris>
+   Dampak: <apa yang berubah di produk>
+   Link: <link>
+
+⚠️ ≤30 hari (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
+   Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
+   Ringkasan: <2-3 baris>
+   Dampak: <apa yang berubah di produk>
+   Link: <link>
+
+🔴 ≤7 hari (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
+   Berlaku <tanggal> (<n> hari lagi) · <domain> · MATERIAL
+   Ringkasan: <2-3 baris>
+   Dampak: <apa yang berubah di produk>
+   Link: <link>
+
+⚪ Informasi saja (<count>)
+   1. <jenis> <nomor>/<tahun> · "<judul>"
+   Ringkasan: <2-3 baris>
+   Link: <link>
+
+🔎 Sinyal belum dikonfirmasi (<count>)
+   <item> — <source> — belum diverifikasi
+
+—
+
+Run date: <date> · reporting window: <window_start> to <window_end> · <n> of
+<n> in-scope regulations reported · sources_ok: <bool> · <n> fetch errors ·
+<n> queries.
 ```
+
+**Two sections, not two lines per entry.** The digest is written twice: the
+English section first, the Bahasa Indonesia section second, each carrying the
+same entries in the same order. Do not interleave them - no line reads
+`Ringkasan:` followed by `Summary:` for the same entry.
 
 `<domain>` is the taxonomy tag (`Core HR`, `Payroll & Tax`,
 `Time & Attendance`, `BPJS & Social`), never the raw `domain_hint` value.
+The taxonomy tag and the materiality verdict (`MATERIAL`, `INFORMATIONAL`)
+are controlled vocabulary: they read the same in both sections, so the two
+sections stay comparable line for line. Regulation titles and instrument
+names stay in their published language in both sections - never translated
+inside the quotation marks.
+
+A rule that did not come from the BPK index adds the portal it came from as a
+fourth field on its status line - `In force since <date> · <domain> ·
+MATERIAL · JDIH Kemnaker`. The field is absent for rules the BPK index
+carries.
+
 The informational section has no date line: an informational rule that is
 already in force is still just informational.
 
-Sections in order: not yet in force, already in force, 30-90 days, then
-informational, then unconfirmed signals.
+Sections in order, in each language: not yet in force, already in force,
+30-90 days, then ≤30 days, then ≤7 days, then informational, then unconfirmed
+signals.
 
 **A material rule that is already in force is the most urgent case, not the
 least.** It means the product has been running non-compliant since the rule
-took effect. Put it under "SUDAH BERLAKU — perlu tindakan" with the date it
-took effect, never in the informational section. A rule is material when it
-changes a number we compute, an eligibility rule we apply, a deadline we must
-meet, or a record we must keep or report - whether or not it is in force yet.
+took effect. Put it under "ALREADY IN FORCE" in the English section and
+"SUDAH BERLAKU" in the Bahasa Indonesia one, with the date it took effect -
+never in the informational section. A rule is material when it changes a
+number we compute, an eligibility rule we apply, a deadline we must meet, or
+a record we must keep or report - whether or not it is in force yet.
 
 **One rule appears once in the digest.** A rule listed under "not yet in
 force" is not repeated under "30-90 days", even when its countdown window
@@ -229,16 +317,24 @@ sort by `days_until` ascending - the nearest deadline first.
 An empty band is stated in one line, never dropped. `references/sample-digest.md`
 shows a full digest with every band populated or explicitly empty.
 
-**If `first_run` is true**, this is the initial backfill: every regulation
-ever published is "new", which is hundreds of items and useless as a digest.
-Apply the rule to both lists - `new` and `due_soon` - and report only the
-entries whose `status` is `belum_berlaku` (not yet in force), under a
-"perluDipantau / worth watching" heading, sorted by `effective_date`
-ascending (soonest first). Say plainly that this was the initial backfill so
-the reader knows the rest was seeded silently. Entries whose `status` is
-`unknown` have no effective date to count down to: list them in the
-informational section with "tanggal belum diketahui / date unknown" rather
-than dropping them silently.
+**Every band heading carries its count**, and every entry is numbered within
+its band: `🔴 ALREADY IN FORCE — action required (2)` followed by `1. ...` and
+`2. ...`. The count is the number of entries in that band. A reader must be
+able to see the size of the digest from the headings alone, without counting
+the entries or reading to the footer. The two sections carry the same counts
+and the same numbers, so they stay comparable line for line.
+
+**If `first_run` is true**, this is the initial backfill: the state starts
+empty, so every regulation the collector finds is "new". The reporting
+window is what keeps the backfill readable - it bounds the set to the
+regulations that take effect in the months around the run date, so report
+every entry the collector hands over, not only the pending ones. Say
+plainly in both sections that this was the initial backfill, so the reader
+knows the state was seeded from the whole database. Entries whose `status`
+is `unknown` have no effective date to count down to: list them in the
+informational section, as "date unknown" in the English section and "tanggal
+belum diketahui" in the Bahasa Indonesia one, rather than dropping them
+silently.
 
 If there is genuinely nothing new, say so plainly in one line - and still
 state the run date and that the sources were reachable.
@@ -247,20 +343,33 @@ state the run date and that the sources were reachable.
 
 1. Write the full digest to `reports/YYYY-MM-DD.md` (Indonesian section
    first, then English). Create `reports/` if needed.
-2. Commit the report so the digest history lives in the public repo:
+2. Render the PDF beside it, so the digest can be read without a Markdown
+   viewer:
 
    ```bash
-   git -C "D:\Kevin\Claude Skills\kd-claude-skills" add id-hr-regulation-tracker/reports/YYYY-MM-DD.md
+   python scripts/render_pdf.py reports/YYYY-MM-DD.md reports/YYYY-MM-DD.pdf
+   ```
+
+   The renderer uses whichever of Chrome or Edge is installed - there is
+   nothing to install and no LaTeX. If neither is found it says so and the
+   `.md` still stands on its own.
+3. Commit the report so the digest history lives in the public repo - **but
+   only when the user asks for it.** Do not commit or push on your own
+   initiative:
+
+   ```bash
+   git -C "D:\Kevin\Claude Skills\kd-claude-skills" add id-hr-regulation-tracker/reports/YYYY-MM-DD.md id-hr-regulation-tracker/reports/YYYY-MM-DD.pdf
    git -C "D:\Kevin\Claude Skills\kd-claude-skills" commit -m "docs(regulation-tracker): digest YYYY-MM-DD"
    ```
 
-   The repo is the audit trail of what was tracked and when. Without this
-   commit the daily run leaves the working tree dirty and the history is
-   lost on the next clone.
-3. If **any** entry is MATERIAL, send a `PushNotification` with one line
+   The repo is the audit trail of what was tracked and when. Without the
+   commit the working tree stays dirty and the history is lost on the next
+   clone - so say that the report is written and uncommitted, and let the
+   user decide when to commit it.
+4. If **any** entry is MATERIAL, send a `PushNotification` with one line
    naming the count and the most urgent deadline. Keep it under 200
    characters.
-4. If nothing is material, do not notify. Still write and commit the report.
+5. If nothing is material, do not notify. Still write the report.
 
 ## Schedule
 
@@ -312,11 +421,15 @@ the notification still need a Claude session.
 
 - Never report a regulation you have not seen in an official source.
 - Never invent a number, a date, or a deadline. If a date is unknown, say
-  "tanggal belum diketahui / date unknown".
-- Keep the Indonesian and English summaries equivalent - not a literal
-  translation of each other, but the same facts.
+  "date unknown" in the English section and "tanggal belum diketahui" in the
+  Bahasa Indonesia one.
+- Keep the two sections equivalent - the Bahasa Indonesia version carries the
+  same facts as the English one, not a literal translation of it.
+- Write both languages in a formal, professional register: measured, factual,
+  no colloquialisms, no exclamation, no conversational asides. State what
+  the regulation does and what it changes for the product.
 - Quote regulation titles verbatim as published. Do not translate a legal
-  title inside quotation marks.
+  title inside quotation marks, in either section.
 - If the collector and the portals disagree about what exists, the BPK
   record wins for anything already published; the portal is the earlier
   signal for something not yet indexed.
