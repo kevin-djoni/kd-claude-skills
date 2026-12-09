@@ -1255,16 +1255,20 @@ def diff(results: list[Reg], state: dict, today: date):
     titles: dict[str, str] = {
         bpk_id: meta.get("title", "") for bpk_id, meta in seen.items()
     }
+    kinds: dict[str, str] = {
+        bpk_id: meta.get("kind", "") for bpk_id, meta in seen.items()
+    }
     for reg in results:
         if reg.effective_date:
             effective[reg.bpk_id] = reg.effective_date
         titles.setdefault(reg.bpk_id, reg.title)
+        kinds.setdefault(reg.bpk_id, reg.kind)
 
     due_soon: list[dict] = []
     for bpk_id, effective_date in effective.items():
-        meta = seen.get(bpk_id)
-        if not meta:
-            continue
+        # A rule that is not in `seen` yet still counts down: it may have been
+        # discovered too late for the 90-day window.
+        meta = seen.get(bpk_id, {})
         remaining = days_until(effective_date, today)
         fired = due_windows(remaining, set(meta.get("notified_windows", [])))
         if not fired:
@@ -1273,7 +1277,7 @@ def diff(results: list[Reg], state: dict, today: date):
             {
                 "bpk_id": bpk_id,
                 "title": titles.get(bpk_id, ""),
-                "kind": meta.get("kind", ""),
+                "kind": kinds.get(bpk_id, ""),
                 "effective_date": effective_date,
                 "days_until": remaining,
                 "window": fired[-1],
