@@ -419,8 +419,16 @@ def _run_query(query: Query, fetch) -> tuple[list[Reg], list[FetchError]]:
     return regs, errors
 
 
-def fetch_all(queries: list[Query], fetch=None) -> tuple[list[Reg], list[FetchError]]:
-    """Run every query concurrently. Returns (regs, errors). Never raises."""
+def fetch_all(
+    queries: list[Query],
+    fetch=None,
+    counts: dict[str, int] | None = None,
+) -> tuple[list[Reg], list[FetchError]]:
+    """Run every query concurrently. Returns (regs, errors). Never raises.
+
+    `counts`, when given, receives the row count of each query label; the
+    caller uses it to notice a filter that stopped returning rows.
+    """
     fetch = fetch or http_get
     results: list[Reg] = []
     errors: list[FetchError] = []
@@ -441,6 +449,8 @@ def fetch_all(queries: list[Query], fetch=None) -> tuple[list[Reg], list[FetchEr
                 continue
             results.extend(page_regs)
             errors.extend(page_errors)
+            if counts is not None:
+                counts[_query_label(query)] = len(page_regs)
     if queries and not results and not any(
         error.reason in ("unreachable", "parse_error") for error in errors
     ):
@@ -455,6 +465,36 @@ def fetch_all(queries: list[Query], fetch=None) -> tuple[list[Reg], list[FetchEr
             )
         )
     return results, errors
+
+
+def check_query_rows(
+    counts: dict[str, int],
+    state: dict,
+    errors: list[FetchError],
+) -> None:
+    """Report a filter that stopped returning rows, and store the new counts.
+
+    Eight jenis filters legitimately return zero rows, so a zero-row result
+    is only an error when the same filter returned rows last time. A query
+    never seen before has no baseline to contradict.
+    """
+    stored = state.get("query_rows")
+    if not isinstance(stored, dict):
+        stored = {}
+    for label, count in counts.items():
+        previous = stored.get(label)
+        if count == 0 and isinstance(previous, int) and previous > 0:
+            errors.append(
+                FetchError(
+                    source=label,
+                    reason="empty_result",
+                    detail=(
+                        f"{previous} rows last time, 0 now - the search markup "
+                        "may have changed"
+                    ),
+                )
+            )
+    state["query_rows"] = {**stored, **counts}
 
 
 def fetch_detail(url: str, fetch=None) -> DetailDates:
@@ -708,7 +748,9 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
     state = load_state(args.state)
     first_run = not state.get("seen")
     queries = build_queries(years)
-    raw_results, errors = fetch_all(queries, fetch=fetch)
+    counts: dict[str, int] = {}
+    raw_results, errors = fetch_all(queries, fetch=fetch, counts=counts)
+    check_query_rows(counts, state, errors)
     unique_results = dedupe(raw_results)
     scoped = [reg for reg in unique_results if in_scope(reg)]
 

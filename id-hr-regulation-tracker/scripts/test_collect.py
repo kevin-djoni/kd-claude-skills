@@ -509,6 +509,78 @@ class TestNoDuplicateReporting(unittest.TestCase):
         self.assertEqual(second["new"], [])
 
 
+class TestEmptyResultBaseline(unittest.TestCase):
+    """A filter that stops returning rows is a markup change, not an empty year."""
+
+    LIST_DOC = None
+
+    def _list_doc(self):
+        if self.LIST_DOC is None:
+            self.LIST_DOC = (FIXTURES / "bpk_list_page.html").read_text(
+                encoding="utf-8", errors="replace"
+            )
+        return self.LIST_DOC
+
+    def _run(self, state, fetch):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                main(
+                    ["--state", str(state_path), "--years", "2026"],
+                    fetch=fetch,
+                    detail_fetch=lambda url: _detail_doc_with_effective(45),
+                )
+            payload = json.loads(buffer.getvalue())
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+        return payload, saved
+
+    def _fetch_with_one_empty_filter(self):
+        list_doc = self._list_doc()
+
+        def fake_fetch(url):
+            if "jenis=105&tahun=2026" in url:
+                return "<html><body>tidak ada hasil</body></html>"
+            return list_doc
+
+        return fake_fetch
+
+    def test_a_filter_that_stopped_returning_rows_is_reported(self):
+        state = {
+            "version": 1, "last_run": None, "seen": {},
+            "query_rows": {"jenis=105&tahun=2026": 17},
+        }
+        payload, _ = self._run(state, self._fetch_with_one_empty_filter())
+        self.assertFalse(payload["sources_ok"])
+        self.assertTrue(
+            any(
+                e["reason"] == "empty_result" and e["source"] == "jenis=105&tahun=2026"
+                for e in payload["errors"]
+            ),
+            payload["errors"],
+        )
+
+    def test_a_filter_that_never_returned_rows_is_not_an_error(self):
+        state = {"version": 1, "last_run": None, "seen": {}, "query_rows": {}}
+        payload, _ = self._run(state, self._fetch_with_one_empty_filter())
+        self.assertTrue(payload["sources_ok"])
+        self.assertFalse(
+            [e for e in payload["errors"] if e["reason"] == "empty_result"],
+            payload["errors"],
+        )
+
+    def test_the_stored_row_counts_are_updated_after_the_run(self):
+        state = {
+            "version": 1, "last_run": None, "seen": {},
+            "query_rows": {"jenis=105&tahun=2026": 17},
+        }
+        _, saved = self._run(state, self._fetch_with_one_empty_filter())
+        rows = saved["query_rows"]
+        self.assertEqual(rows["jenis=105&tahun=2026"], 0)
+        self.assertGreater(rows["jenis=217&tahun=2026"], 0)
+
+
 class TestStatePersistence(unittest.TestCase):
     def test_missing_file_yields_an_empty_state(self):
         with tempfile.TemporaryDirectory() as tmp:
