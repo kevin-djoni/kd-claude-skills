@@ -230,6 +230,31 @@ class TestFetchAll(unittest.TestCase):
         self.assertEqual(len(requested), 2)
         self.assertTrue(any("p=2" in url for url in requested))
 
+    def test_a_failing_page_keeps_the_rows_already_parsed(self):
+        page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            if "p=2" in url:
+                raise OSError("connection reset")
+            return page_one
+
+        results, errors = fetch_all(
+            [Query(filter="jenis", filter_id=105, year=2026)], fetch=fake_fetch
+        )
+        page_one_ids = {r.bpk_id for r in parse_list_page(page_one)}
+        self.assertTrue(page_one_ids & {r.bpk_id for r in results})
+        self.assertTrue(any(e.reason == "unreachable" and "p=2" in e.source for e in errors))
+
+    def test_a_result_set_deeper_than_the_cap_is_reported_as_truncated(self):
+        page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        deep = page_one.replace("&amp;p=2", "&amp;p=63")
+
+        _, errors = fetch_all(
+            [Query(filter="jenis", filter_id=105, year=2026)],
+            fetch=lambda url: deep,
+        )
+        self.assertTrue(any(e.reason == "truncated" for e in errors))
+
     def test_accumulates_rows_across_pages(self):
         page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
         page_two = (FIXTURES / "bpk_regional_page.html").read_text(encoding="utf-8", errors="replace")

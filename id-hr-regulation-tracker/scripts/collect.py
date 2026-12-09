@@ -333,6 +333,7 @@ def _run_query(query: Query, fetch) -> tuple[list[Reg], list[FetchError]]:
     regs: list[Reg] = []
     errors: list[FetchError] = []
     last_page = 1
+    pages_fetched = 0
     for page in range(1, MAX_PAGES_PER_QUERY + 1):
         url = f"{BPK_SEARCH}?" + urllib.parse.urlencode(
             {query.filter: query.filter_id, "tahun": query.year, "p": page}
@@ -363,7 +364,8 @@ def _run_query(query: Query, fetch) -> tuple[list[Reg], list[FetchError]]:
             if reg.domain_hint is None:
                 reg.domain_hint = query.domain_hint
         regs.extend(page_regs)
-        last_page = parse_last_page(doc)
+        pages_fetched = page
+        last_page = max(last_page, parse_last_page(doc))
         if page >= last_page:
             break
     if last_page > MAX_PAGES_PER_QUERY:
@@ -372,8 +374,8 @@ def _run_query(query: Query, fetch) -> tuple[list[Reg], list[FetchError]]:
                 source=_query_label(query),
                 reason="truncated",
                 detail=(
-                    f"result set has {last_page} pages, only the first "
-                    f"{MAX_PAGES_PER_QUERY} were read"
+                    f"result set has {last_page} pages; only the first "
+                    f"{pages_fetched} were read"
                 ),
             )
         )
@@ -403,7 +405,7 @@ def fetch_all(queries: list[Query], fetch=None) -> tuple[list[Reg], list[FetchEr
             results.extend(page_regs)
             errors.extend(page_errors)
     if queries and not results and not any(
-        error.reason == "unreachable" for error in errors
+        error.reason in ("unreachable", "parse_error") for error in errors
     ):
         errors.append(
             FetchError(
