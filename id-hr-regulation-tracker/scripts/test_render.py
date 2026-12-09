@@ -19,6 +19,22 @@ from render_pdf import (  # noqa: E402
     write_digest_html,
 )
 
+
+def _the_executable_bit_cannot_be_observed(path):
+    """True when this process cannot tell an executable file from a plain one.
+
+    Root bypasses POSIX permission checks, so `os.access(path, os.X_OK)` is
+    true for a `0644` file: `is_browser_binary` cannot reject it, and the
+    behaviour under test does not exist for that user. `os.geteuid` exists
+    on POSIX only; Windows has no equivalent, and the executable-bit test is
+    skipped there anyway.
+    """
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is not None and geteuid() == 0:
+        return True
+    return os.access(str(path), os.X_OK)
+
+
 DIGEST = """🔖 ENGLISH VERSION
 
 📋 Indonesian HR Regulation Digest — 9 Dec 2026
@@ -202,10 +218,20 @@ class TestIsBrowserBinary(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX permissions")
     def test_a_browser_name_without_the_executable_bit_is_rejected(self):
+        """A browser's name without the executable bit is rejected.
+
+        The check is only observable for a user the permission bits bind.
+        Root is not bound by them, so the test skips rather than assert
+        what cannot hold for that user.
+        """
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "chrome"
             path.write_text("#!/bin/sh\n", encoding="utf-8")
             path.chmod(0o644)
+            if _the_executable_bit_cannot_be_observed(path):
+                self.skipTest(
+                    "running as root: the executable check cannot be observed"
+                )
             self.assertFalse(is_browser_binary(str(path)))
 
     def test_a_directory_named_like_a_browser_is_rejected(self):
