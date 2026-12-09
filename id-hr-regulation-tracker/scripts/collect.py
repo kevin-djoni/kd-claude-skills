@@ -7,12 +7,14 @@ summary and product impact are Claude's job (see SKILL.md phase P1).
 from __future__ import annotations
 
 import html as html_lib
+import json
 import re
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
 BPK_BASE = "https://peraturan.bpk.go.id"
 BPK_SEARCH = f"{BPK_BASE}/Search"
@@ -429,3 +431,129 @@ def fetch_detail(url: str, fetch=None) -> DetailDates:
     """
     fetch = fetch or http_get
     return parse_detail_page(fetch(url))
+
+
+# --------------------------------------------------------------------------
+# state, diff and countdown
+# --------------------------------------------------------------------------
+
+
+def load_state(path) -> dict:
+    """Read state; a missing or corrupt file yields a fresh empty state."""
+    file_path = Path(path)
+    empty = {"version": 1, "last_run": None, "seen": {}}
+    if not file_path.exists():
+        return empty
+    try:
+        data = json.loads(file_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return empty
+    if not isinstance(data, dict):
+        return empty
+    data.setdefault("version", 1)
+    data.setdefault("last_run", None)
+    data.setdefault("seen", {})
+    return data
+
+
+def save_state(path, state) -> None:
+    """Write state atomically so a crash cannot truncate the file."""
+    file_path = Path(path)
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = file_path.with_name(file_path.name + ".tmp")
+    tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(file_path)
+
+
+def days_until(effective: str | None, today: date) -> int | None:
+    if not effective:
+        return None
+    try:
+        target = date.fromisoformat(effective)
+    except ValueError:
+        return None
+    return (target - today).days
+
+
+def due_windows(days: int | None, notified: set[str]) -> list[str]:
+    """Countdown windows that apply now and have not fired before.
+
+    Ordered widest first (90, 30, 7). The last entry is the most urgent
+    window and is the one reported.
+    """
+    if days is None or days < 0:
+        return []
+    return [
+        str(window)
+        for window in COUNTDOWN_WINDOWS
+        if days <= window and str(window) not in notified
+    ]
+
+
+def diff(results: list[Reg], state: dict, today: date):
+    """Split results into (newly seen, due soon). Pure - does not mutate state."""
+    seen = state.get("seen", {})
+    new_items = [reg for reg in results if reg.bpk_id not in seen]
+
+    effective: dict[str, str | None] = {
+        bpk_id: meta.get("effective_date") for bpk_id, meta in seen.items()
+    }
+    titles: dict[str, str] = {
+        bpk_id: meta.get("title", "") for bpk_id, meta in seen.items()
+    }
+    kinds: dict[str, str] = {
+        bpk_id: meta.get("kind", "") for bpk_id, meta in seen.items()
+    }
+    for reg in results:
+        if reg.effective_date:
+            effective[reg.bpk_id] = reg.effective_date
+        titles.setdefault(reg.bpk_id, reg.title)
+        kinds.setdefault(reg.bpk_id, reg.kind)
+
+    due_soon: list[dict] = []
+    for bpk_id, effective_date in effective.items():
+        # A rule that is not in `seen` yet still counts down: it may have been
+        # discovered too late for the 90-day window.
+        meta = seen.get(bpk_id, {})
+        remaining = days_until(effective_date, today)
+        fired = due_windows(remaining, set(meta.get("notified_windows", [])))
+        if not fired:
+            continue
+        due_soon.append(
+            {
+                "bpk_id": bpk_id,
+                "title": titles.get(bpk_id, ""),
+                "kind": kinds.get(bpk_id, ""),
+                "effective_date": effective_date,
+                "days_until": remaining,
+                "window": fired[-1],
+                "windows_fired": fired,
+            }
+        )
+    return new_items, due_soon
+
+
+def apply_state(state: dict, results: list[Reg], due_soon: list[dict], today: date) -> None:
+    """Record newly seen items and mark fired countdown windows. Additive only."""
+    seen = state.setdefault("seen", {})
+    for reg in results:
+        meta = seen.setdefault(
+            reg.bpk_id,
+            {
+                "first_seen": today.isoformat(),
+                "title": reg.title,
+                "kind": reg.kind,
+                "status": reg.status_text,
+                "effective_date": reg.effective_date,
+                "notified_windows": [],
+            },
+        )
+        if reg.effective_date and not meta.get("effective_date"):
+            meta["effective_date"] = reg.effective_date
+    for item in due_soon:
+        meta = seen.get(item["bpk_id"])
+        if not meta:
+            continue
+        merged = set(meta.get("notified_windows", [])) | set(item["windows_fired"])
+        meta["notified_windows"] = sorted(merged, key=int)
+    state["last_run"] = today.isoformat()

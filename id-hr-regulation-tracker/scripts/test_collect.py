@@ -278,5 +278,75 @@ class TestFetchAll(unittest.TestCase):
         self.assertFalse(any(e.reason == "empty_result" for e in errors))
 
 
+from datetime import date  # noqa: E402
+
+from collect import apply_state, days_until, diff, due_windows  # noqa: E402
+
+
+def _make_reg(bpk_id: str, effective: str | None = None) -> Reg:
+    return Reg(
+        bpk_id=bpk_id, url="https://example.test/x", kind="Peraturan Menteri Ketenagakerjaan",
+        number="1", year="2026", title="t", abstract="", status_text="",
+        category="", status_reg="", effective_date=effective,
+    )
+
+
+class TestCountdown(unittest.TestCase):
+    def test_far_future_item_has_no_window(self):
+        self.assertEqual(due_windows(120, set()), [])
+
+    def test_ninety_day_window_fires_at_ninety(self):
+        self.assertEqual(due_windows(90, set()), ["90"])
+
+    def test_twenty_eight_days_fires_the_thirty_day_window(self):
+        self.assertEqual(due_windows(28, set())[-1], "30")
+
+    def test_already_notified_window_does_not_fire_again(self):
+        self.assertEqual(due_windows(28, {"30"}), ["90"])
+
+    def test_past_effective_date_never_fires(self):
+        self.assertEqual(due_windows(-5, set()), [])
+
+    def test_days_until_handles_missing_and_invalid_dates(self):
+        self.assertIsNone(days_until(None, date(2026, 12, 9)))
+        self.assertIsNone(days_until("not-a-date", date(2026, 12, 9)))
+        self.assertEqual(days_until("2026-12-19", date(2026, 12, 9)), 10)
+
+
+class TestDiff(unittest.TestCase):
+    def test_new_item_is_reported_once_then_remembered(self):
+        state = {"version": 1, "last_run": None, "seen": {}}
+        results = [_make_reg("111")]
+        new_items, due = diff(results, state, date(2026, 12, 9))
+        self.assertEqual(len(new_items), 1)
+        apply_state(state, results, due, date(2026, 12, 9))
+        new_items_again, _ = diff(results, state, date(2026, 12, 10))
+        self.assertEqual(new_items_again, [])
+
+    def test_countdown_fires_once_then_goes_quiet(self):
+        state = {"version": 1, "last_run": None, "seen": {}}
+        results = [_make_reg("222", effective="2026-10-07")]
+        _, due = diff(results, state, date(2026, 9, 10))
+        self.assertTrue(due)
+        apply_state(state, results, due, date(2026, 9, 10))
+        _, due_again = diff(results, state, date(2026, 9, 11))
+        self.assertEqual(due_again, [])
+
+    def test_known_item_absent_from_results_still_gets_its_countdown(self):
+        state = {
+            "version": 1,
+            "last_run": None,
+            "seen": {
+                "333": {
+                    "title": "t", "kind": "k", "status": "",
+                    "effective_date": "2026-10-07", "notified_windows": [],
+                }
+            },
+        }
+        _, due = diff([], state, date(2026, 9, 10))
+        self.assertEqual(len(due), 1)
+        self.assertEqual(due[0]["bpk_id"], "333")
+
+
 if __name__ == "__main__":
     unittest.main()
