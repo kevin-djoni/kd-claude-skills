@@ -3,8 +3,8 @@
 
     python scripts/render_pdf.py reports/2026-12-09.md reports/2026-12-09.pdf
 
-Stdlib only. Uses whichever of Chrome or Edge is installed; there is nothing
-to install and no LaTeX.
+Stdlib only. Uses whichever of Chrome, Edge, Chromium or Brave is installed;
+there is nothing to install and no LaTeX.
 """
 
 from __future__ import annotations
@@ -16,12 +16,49 @@ import sys
 import tempfile
 from pathlib import Path
 
-BROWSERS = [
+# Where a browser may live, per platform. These are tried before the PATH:
+# on macOS Chrome is an application bundle and is not on the PATH at all.
+WINDOWS_BROWSERS = (
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-]
+)
+
+MACOS_BROWSERS = (
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+)
+
+LINUX_BROWSERS = (
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/microsoft-edge",
+    "/snap/bin/chromium",
+)
+
+# The names a browser may carry on the PATH, and the file names that count
+# as a browser when one is found there.
+PATH_BROWSER_NAMES = ("chrome", "msedge", "google-chrome", "chromium", "microsoft-edge")
+
+BROWSER_FILE_NAMES = frozenset(
+    {
+        "chrome",
+        "chrome.exe",
+        "msedge",
+        "msedge.exe",
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium",
+        "chromium-browser",
+        "microsoft-edge",
+        "brave browser",
+    }
+)
 
 # The digest's section headers, in both languages. A marker line that is not
 # one of these is prose that happens to start with an emoji, and stays prose.
@@ -263,13 +300,32 @@ def digest_to_html(text: str) -> str:
     )
 
 
+def browser_candidates() -> list[str]:
+    """Every path a browser may live at, in the order they are tried."""
+    return list(WINDOWS_BROWSERS + MACOS_BROWSERS + LINUX_BROWSERS)
+
+
+def is_browser_binary(path: str) -> bool:
+    """True when `path` is an executable file named like a browser.
+
+    A name on the PATH is not proof of anything: whoever installed a tool
+    can put a file called `chrome` there. So a candidate found on the PATH
+    is only accepted when it carries one of the names we know and it can
+    actually be run.
+    """
+    if os.path.basename(path).lower() not in BROWSER_FILE_NAMES:
+        return False
+    return os.access(path, os.X_OK)
+
+
 def find_browser() -> str | None:
-    for candidate in BROWSERS:
+    """The browser to render with, or None when this machine has none."""
+    for candidate in browser_candidates():
         if os.path.exists(candidate):
             return candidate
-    for name in ("chrome", "msedge", "google-chrome", "chromium"):
+    for name in PATH_BROWSER_NAMES:
         found = shutil_which(name)
-        if found:
+        if found and is_browser_binary(found):
             return found
     return None
 
@@ -278,6 +334,54 @@ def shutil_which(name: str) -> str | None:
     from shutil import which
 
     return which(name)
+
+
+def browser_args(out: Path, html_uri: str, profile_dir: Path) -> list[str]:
+    """The headless command line for a print-to-PDF render.
+
+    The sandbox stays on. The browser is given a throwaway profile of its
+    own, so the render never opens the user's real profile, their
+    extensions or their background network traffic - only the digest page
+    is loaded.
+    """
+    return [
+        "--headless",
+        "--disable-gpu",
+        "--no-pdf-header-footer",
+        "--virtual-time-budget=8000",
+        "--disable-extensions",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--user-data-dir=" + str(profile_dir),
+        "--print-to-pdf=" + str(out),
+        html_uri,
+    ]
+
+
+def write_digest_html(directory: Path, html: str) -> Path:
+    """Write the digest's HTML into `directory` and return the path.
+
+    The file is created readable by its owner only, so a digest on a shared
+    machine is not world-readable.
+    """
+    path = Path(directory) / "digest.html"
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(html)
+    try:
+        os.chmod(str(path), 0o600)
+    except OSError:
+        # Windows has no POSIX mode to set, and the file is already the
+        # user's own.
+        pass
+    return path
+
+
+def _stderr_text(failure: subprocess.CalledProcessError) -> str:
+    """What the browser said, as text."""
+    return (failure.stderr or b"").decode("utf-8", "replace")
 
 
 def render(markdown_path: str, pdf_path: str) -> str:
@@ -295,22 +399,31 @@ def render(markdown_path: str, pdf_path: str) -> str:
     out.parent.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory() as tmp:
-        html_path = Path(tmp) / "digest.html"
-        html_path.write_text(page, encoding="utf-8")
-        subprocess.run(
-            [
-                browser,
-                "--headless",
-                "--disable-gpu",
-                "--no-sandbox",
-                "--no-pdf-header-footer",
-                "--virtual-time-budget=8000",
-                "--print-to-pdf=" + str(out),
-                html_path.as_uri(),
-            ],
-            check=True,
-            capture_output=True,
-        )
+        directory = Path(tmp)
+        html_path = write_digest_html(directory, page)
+        profile_dir = directory / "profile"
+        profile_dir.mkdir()
+        args = browser_args(out, html_path.as_uri(), profile_dir)
+        try:
+            subprocess.run(
+                [browser] + args,
+                check=True,
+                capture_output=True,
+            )
+        except subprocess.CalledProcessError as failure:
+            # A container without user namespaces cannot start the Chrome
+            # sandbox. Try once more without it, and only then give up.
+            try:
+                subprocess.run(
+                    [browser] + args + ["--no-sandbox"],
+                    check=True,
+                    capture_output=True,
+                )
+            except subprocess.CalledProcessError as retry_failure:
+                stderr = _stderr_text(retry_failure) or _stderr_text(failure)
+                raise SystemExit(
+                    "The browser could not render the digest.\n%s" % stderr[-500:]
+                )
 
     if not out.exists():
         raise SystemExit("The browser produced no PDF at %s" % out)

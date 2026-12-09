@@ -1,11 +1,22 @@
 """Offline tests for render_pdf.py. Never touches the network or a browser."""
+import os
 import sys
+import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from render_pdf import digest_to_html, find_browser  # noqa: E402
+import render_pdf  # noqa: E402
+from render_pdf import (  # noqa: E402
+    browser_args,
+    browser_candidates,
+    digest_to_html,
+    find_browser,
+    is_browser_binary,
+    write_digest_html,
+)
 
 DIGEST = """🔖 ENGLISH VERSION
 
@@ -154,6 +165,89 @@ class TestMarkdownNotes(unittest.TestCase):
 class TestBrowser(unittest.TestCase):
     def test_a_browser_is_available_on_this_machine(self):
         self.assertIsNotNone(find_browser())
+
+
+class TestBrowserCandidates(unittest.TestCase):
+    def test_macos_locations_are_covered(self):
+        self.assertIn(
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            browser_candidates(),
+        )
+
+    def test_linux_locations_are_covered(self):
+        self.assertIn("/usr/bin/google-chrome", browser_candidates())
+
+    def test_windows_locations_are_covered(self):
+        self.assertIn(
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            browser_candidates(),
+        )
+
+
+class TestIsBrowserBinary(unittest.TestCase):
+    def test_a_known_browser_name_is_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "chrome"
+            path.write_text("#!/bin/sh\n", encoding="utf-8")
+            path.chmod(0o755)
+            self.assertTrue(is_browser_binary(str(path)))
+
+    def test_an_unrelated_name_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notabrowser"
+            path.write_text("#!/bin/sh\n", encoding="utf-8")
+            path.chmod(0o755)
+            self.assertFalse(is_browser_binary(str(path)))
+
+
+class TestBrowserArgs(unittest.TestCase):
+    def _args(self):
+        return browser_args(
+            Path("/tmp/out.pdf"), "file:///tmp/digest.html", Path("/tmp/profile")
+        )
+
+    def test_the_sandbox_stays_on_by_default(self):
+        self.assertNotIn("--no-sandbox", self._args())
+
+    def test_the_render_uses_its_own_profile(self):
+        self.assertIn("--user-data-dir=/tmp/profile", self._args())
+
+    def test_the_render_does_not_reach_the_users_extensions_or_the_network(self):
+        args = self._args()
+        self.assertIn("--disable-extensions", args)
+        self.assertIn("--disable-background-networking", args)
+        self.assertIn("--no-first-run", args)
+
+
+class TestHtmlEscaping(unittest.TestCase):
+    def test_a_title_carrying_html_produces_no_live_tag(self):
+        html = digest_to_html('   1. X · "</pre></div><script>alert(1)</script>"\n')
+        self.assertNotIn("<script>", html)
+        self.assertNotIn("</pre></div><script>", html)
+
+    def test_an_event_handler_in_body_text_stays_text(self):
+        html = digest_to_html("   Summary: <img src=x onerror=alert(1)>\n")
+        self.assertNotIn("<img", html)
+
+    def test_a_quote_laden_url_cannot_break_out_of_the_href(self):
+        html = digest_to_html('   Link: https://x.test/"onmouseover="alert(1)\n')
+        self.assertIn('href="https://x.test/&quot;onmouseover=&quot;alert(1)"', html)
+
+
+@unittest.skipIf(os.name == "nt", "POSIX permissions")
+class TestWriteDigestHtml(unittest.TestCase):
+    def test_the_html_file_is_readable_only_by_its_owner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_digest_html(Path(tmp), "<html></html>")
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
+
+
+class TestNoBrowser(unittest.TestCase):
+    def test_a_machine_without_a_browser_is_told_so_plainly(self):
+        with unittest.mock.patch.object(render_pdf, "find_browser", lambda: None):
+            with self.assertRaises(SystemExit) as caught:
+                render_pdf.render("nowhere.md", "nowhere.pdf")
+        self.assertIn("No Chrome or Edge found", str(caught.exception))
 
 
 if __name__ == "__main__":
