@@ -10,10 +10,12 @@ import argparse
 import calendar
 import html as html_lib
 import json
+import platform
 import re
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -24,7 +26,17 @@ from pathlib import Path
 BPK_BASE = "https://peraturan.bpk.go.id"
 BPK_SEARCH = f"{BPK_BASE}/Search"
 BPK_DETAIL = f"{BPK_BASE}/Details"
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) kd-claude-skills/1.0"
+
+# The collector talks to the BPK over https and to nothing else. Every fetch,
+# and every redirect a fetch is offered, is checked against this allow-list:
+# a response that points somewhere else is refused, not followed. The caps
+# keep one response - or one field in one response - from filling memory.
+ALLOWED_HOSTS = frozenset({"peraturan.bpk.go.id", "www.peraturan.bpk.go.id"})
+ALLOWED_SCHEMES = frozenset({"https"})
+ALLOWED_PORTS = frozenset({None, 443})
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+MAX_TEXT_LENGTH = 20_000
+
 HTTP_TIMEOUT = 30
 MAX_WORKERS = 8
 MAX_PAGES_PER_QUERY = 120
@@ -191,12 +203,14 @@ _YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
 
 
 def _text(fragment: str) -> str:
-    """Strip tags, decode entities, collapse whitespace.
+    """Strip tags, decode entities, collapse whitespace, cap the length.
 
     Tags are stripped *before* entities are decoded so an escaped
-    ``&lt;p&gt;`` in the source is not mistaken for a real tag.
+    ``&lt;p&gt;`` in the source is not mistaken for a real tag. The result is
+    truncated so that one oversized field cannot dominate the state file.
     """
-    return _WS_RE.sub(" ", html_lib.unescape(_TAG_RE.sub(" ", fragment))).strip()
+    text = _WS_RE.sub(" ", html_lib.unescape(_TAG_RE.sub(" ", fragment))).strip()
+    return text[:MAX_TEXT_LENGTH]
 
 
 def _first_group(pattern: re.Pattern[str], text: str) -> str:
@@ -408,16 +422,108 @@ def _throttle() -> None:
         _LAST_REQUEST_AT = time.monotonic()
 
 
+def is_allowed_url(url: str) -> bool:
+    """True only for the BPK host, over https, on the default port.
+
+    The host is matched exactly, so a look-alike such as
+    ``peraturan.bpk.go.id.evil.test`` is refused; a malformed port is
+    refused rather than guessed at.
+    """
+    try:
+        parsed = urllib.parse.urlparse(url)
+        port = parsed.port
+    except ValueError:
+        return False
+    if parsed.scheme not in ALLOWED_SCHEMES:
+        return False
+    if port not in ALLOWED_PORTS:
+        return False
+    host = parsed.hostname
+    return host is not None and host in ALLOWED_HOSTS
+
+
+# Content types that name binary content. This is a rejection list, not an
+# allow-list: an unexpected but harmless type must not stop collection,
+# while a large binary must not be buffered.
+BINARY_CONTENT_TYPES = frozenset({
+    "application/pdf",
+    "application/zip",
+    "application/octet-stream",
+    "application/gzip",
+    "application/x-msdownload",
+})
+BINARY_CONTENT_PREFIXES = ("image/", "video/", "audio/", "font/")
+
+
+def is_text_response(content_type: str) -> bool:
+    """False when the content type names binary content."""
+    kind = (content_type or "").split(";", 1)[0].strip().lower()
+    if not kind:
+        return True
+    if kind.startswith(BINARY_CONTENT_PREFIXES):
+        return False
+    return kind not in BINARY_CONTENT_TYPES
+
+
+def user_agent() -> str:
+    """A browser-shaped User-Agent that names the platform we run on."""
+    system = platform.system()
+    if system == "Windows":
+        platform_string = "Windows NT 10.0; Win64; x64"
+    elif system == "Darwin":
+        platform_string = "Macintosh; Intel Mac OS X 10_15_7"
+    else:
+        platform_string = "X11; Linux x86_64"
+    return f"Mozilla/5.0 ({platform_string}) kd-claude-skills/1.0"
+
+
+class ConfinedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only when its target is on the allow-list.
+
+    A compromised or intercepted response can answer with a `302` that
+    points at an internal service; the default handler would follow it and
+    the collector would read that service's answer as regulation text.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not is_allowed_url(newurl):
+            # urllib closes the response only after a redirect it accepts,
+            # so the refused one is closed here: a refusal must not leave a
+            # socket open.
+            fp.close()
+            raise urllib.error.HTTPError(
+                req.full_url, code, "redirect refused: " + newurl, headers, None
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def http_get(url: str) -> str:
+    """Fetch one page - from the BPK, over https, and nothing else.
+
+    A URL outside the allow-list is refused before a byte is sent. The
+    response is capped and must look like text: a page that is neither is
+    refused rather than parsed.
+    """
+    if not is_allowed_url(url):
+        raise ValueError(f"refusing a fetch outside the allow-list: {url}")
     _throttle()
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": USER_AGENT, "Accept-Language": "id-ID,id;q=0.9"},
+        headers={"User-Agent": user_agent(), "Accept-Language": "id-ID,id;q=0.9"},
     )
-    with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as response:
+    opener = urllib.request.build_opener(ConfinedRedirectHandler())
+    with opener.open(request, timeout=HTTP_TIMEOUT) as response:
         if response.status != 200:
             raise RuntimeError(f"HTTP {response.status}")
-        return response.read().decode("utf-8", errors="replace")
+        content_type = response.headers.get("Content-Type", "")
+        if not is_text_response(content_type):
+            raise ValueError(f"refusing a binary content type: {content_type}")
+        body = response.read(MAX_RESPONSE_BYTES + 1)
+        if len(body) > MAX_RESPONSE_BYTES:
+            raise ValueError(
+                f"the response body exceeds the {MAX_RESPONSE_BYTES} byte cap"
+            )
+        return body.decode("utf-8", errors="replace")
 
 
 def _query_label(query: Query) -> str:

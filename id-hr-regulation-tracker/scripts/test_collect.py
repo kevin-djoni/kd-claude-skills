@@ -1,8 +1,13 @@
 """Offline tests for collect.py. Never touches the network."""
+from __future__ import annotations
+
 import json
 import sys
 import tempfile
 import unittest
+import unittest.mock
+import urllib.error
+import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -1054,6 +1059,175 @@ class TestErrorReportingIsBounded(unittest.TestCase):
         self.assertEqual(len(payload["errors"]), 3)
         self.assertGreater(payload["error_count"], 3)
         self.assertFalse(payload["sources_ok"])
+
+
+class TestAllowedUrls(unittest.TestCase):
+    def test_the_bpk_host_is_allowed(self):
+        self.assertTrue(collect.is_allowed_url("https://peraturan.bpk.go.id/Search?jenis=105"))
+
+    def test_the_www_alias_is_allowed(self):
+        """A defensive allowance: it is kept even though it does not resolve."""
+        self.assertTrue(collect.is_allowed_url("https://www.peraturan.bpk.go.id/Search"))
+
+    def test_plain_http_is_refused(self):
+        self.assertFalse(collect.is_allowed_url("http://peraturan.bpk.go.id/Search"))
+
+    def test_another_host_is_refused(self):
+        self.assertFalse(collect.is_allowed_url("https://evil.test/Search"))
+
+    def test_a_look_alike_host_is_refused(self):
+        """A suffix match would let this through."""
+        self.assertFalse(collect.is_allowed_url("https://peraturan.bpk.go.id.evil.test/Search"))
+
+    def test_the_cloud_metadata_address_is_refused(self):
+        self.assertFalse(collect.is_allowed_url("https://169.254.169.254/latest/meta-data/"))
+
+    def test_a_non_standard_port_is_refused(self):
+        self.assertFalse(collect.is_allowed_url("https://peraturan.bpk.go.id:8443/Search"))
+
+    def test_the_default_https_port_is_allowed(self):
+        self.assertTrue(collect.is_allowed_url("https://peraturan.bpk.go.id:443/Search"))
+
+    def test_a_malformed_port_is_refused(self):
+        self.assertFalse(collect.is_allowed_url("https://peraturan.bpk.go.id:not-a-port/Search"))
+
+
+class TestUserAgent(unittest.TestCase):
+    def test_the_user_agent_names_the_real_platform(self):
+        with unittest.mock.patch.object(collect.platform, "system", lambda: "Darwin"):
+            agent = collect.user_agent()
+        self.assertNotIn("Windows", agent)
+        self.assertIn("kd-claude-skills", agent)
+
+    def test_windows_still_names_windows(self):
+        with unittest.mock.patch.object(collect.platform, "system", lambda: "Windows"):
+            self.assertIn("Windows NT", collect.user_agent())
+
+
+class TestRedirectConfinement(unittest.TestCase):
+    """A redirect must never reach a host that is not allow-listed."""
+
+    def test_a_redirect_to_an_internal_service_is_refused(self):
+        import http.server
+        import socketserver
+        import threading
+
+        hits = []
+
+        class Internal(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"INTERNAL-SECRET")
+
+            def log_message(self, *args):
+                pass
+
+        with socketserver.TCPServer(("127.0.0.1", 0), Internal) as internal:
+            iport = internal.server_address[1]
+            threading.Thread(target=internal.serve_forever, daemon=True).start()
+
+            class Redirector(http.server.BaseHTTPRequestHandler):
+                def do_GET(self):
+                    self.send_response(302)
+                    self.send_header("Location", f"http://127.0.0.1:{iport}/latest/meta-data/")
+                    self.end_headers()
+
+                def log_message(self, *args):
+                    pass
+
+            with socketserver.TCPServer(("127.0.0.1", 0), Redirector) as public:
+                pport = public.server_address[1]
+                threading.Thread(target=public.serve_forever, daemon=True).start()
+                try:
+                    opener = urllib.request.build_opener(collect.ConfinedRedirectHandler())
+                    with self.assertRaises(urllib.error.HTTPError):
+                        opener.open(f"http://127.0.0.1:{pport}/Search", timeout=5)
+                    self.assertEqual(hits, [], "the internal service was reached")
+                finally:
+                    public.shutdown()
+                    internal.shutdown()
+
+
+class TestResponseLimits(unittest.TestCase):
+    def _serve(self, body: bytes, content_type: str):
+        import http.server
+        import socketserver
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = socketserver.TCPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server, f"http://127.0.0.1:{port}/x", port
+
+    def _allow_loopback(self, port: int):
+        """Let the collector talk to the loopback server for this test only."""
+        return unittest.mock.patch.multiple(
+            collect,
+            ALLOWED_HOSTS=frozenset({"127.0.0.1"}),
+            ALLOWED_SCHEMES=frozenset({"http", "https"}),
+            ALLOWED_PORTS=frozenset({None, port}),
+        )
+
+    def test_a_body_over_the_cap_is_refused(self):
+        server, url, port = self._serve(b"x" * 5000, "text/html")
+        try:
+            with self._allow_loopback(port), \
+                 unittest.mock.patch.object(collect, "MAX_RESPONSE_BYTES", 1000):
+                with self.assertRaises(Exception) as caught:
+                    collect.http_get(url)
+            self.assertIn("exceeds", str(caught.exception))
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_a_binary_content_type_is_refused(self):
+        server, url, port = self._serve(b"%PDF-1.4", "application/pdf")
+        try:
+            with self._allow_loopback(port):
+                with self.assertRaises(Exception) as caught:
+                    collect.http_get(url)
+            self.assertIn("content type", str(caught.exception))
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_a_text_response_is_accepted(self):
+        server, url, port = self._serve(b"<html>ok</html>", "text/html; charset=utf-8")
+        try:
+            with self._allow_loopback(port):
+                body = collect.http_get(url)
+            self.assertEqual(body, "<html>ok</html>")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_a_url_outside_the_allow_list_is_refused(self):
+        with self.assertRaises(ValueError):
+            collect.http_get("http://127.0.0.1:1/x")
+
+
+class TestTextLength(unittest.TestCase):
+    def test_a_huge_title_is_truncated(self):
+        doc = (
+            '<div class="card-body"><a href="/Details/1/x">x</a>'
+            '<div class="col-lg-10 fs-2 fw-bold pe-4">' + "A" * 100_000 + "</div></div>"
+        )
+        regs = collect.parse_list_page(doc)
+        self.assertEqual(len(regs), 1)
+        self.assertLessEqual(len(regs[0].title), collect.MAX_TEXT_LENGTH)
 
 
 if __name__ == "__main__":
