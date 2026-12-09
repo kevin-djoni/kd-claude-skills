@@ -53,6 +53,7 @@ The payload is written as UTF-8. On Windows, read it with
 through the console, which would otherwise decode it as cp1252.
 
 Read the JSON it prints. Keys: `run_date`, `first_run`, `sources_ok`, `errors`,
+`error_count`,
 `new`, `due_soon`, `stats`.
 
 **If `sources_ok` is false**, read `errors` and state plainly in the digest

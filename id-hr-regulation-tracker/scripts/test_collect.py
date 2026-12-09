@@ -678,7 +678,7 @@ class TestStatePersistence(unittest.TestCase):
 import contextlib  # noqa: E402
 import io  # noqa: E402
 
-from collect import main  # noqa: E402
+from collect import MAX_ERRORS_REPORTED, main  # noqa: E402
 
 
 class TestEndToEnd(unittest.TestCase):
@@ -847,6 +847,25 @@ class TestRegPayloadStatus(unittest.TestCase):
         payload = reg_payload(reg, date(2026, 12, 9))
         self.assertEqual(payload["category"], "Peraturan Menteri Ketenagakerjaan")
         self.assertEqual(payload["status_reg"], "Mencabut")
+
+
+class TestErrorReportingIsBounded(unittest.TestCase):
+    def test_the_error_list_is_capped_and_the_true_count_reported(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return list_doc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                main(["--state", str(state_path)], fetch=fake_fetch, detail_fetch=fake_fetch)
+            payload = json.loads(buffer.getvalue())
+
+        self.assertLessEqual(len(payload["errors"]), MAX_ERRORS_REPORTED)
+        self.assertEqual(payload["error_count"], len(payload["errors"]))
+        self.assertFalse(payload["sources_ok"])
 
 
 if __name__ == "__main__":

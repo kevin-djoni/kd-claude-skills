@@ -28,6 +28,7 @@ HTTP_TIMEOUT = 30
 MAX_WORKERS = 8
 MAX_PAGES_PER_QUERY = 120
 REQUEST_DELAY = 0.05
+MAX_ERRORS_REPORTED = 20
 COUNTDOWN_WINDOWS = (90, 30, 7)
 
 
@@ -812,7 +813,8 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
         "run_date": today.isoformat(),
         "first_run": first_run,
         "sources_ok": not errors,
-        "errors": [asdict(error) for error in errors],
+        "errors": [asdict(error) for error in errors[:MAX_ERRORS_REPORTED]],
+        "error_count": len(errors),
         "new": [reg_payload(reg, today) for reg in new_items],
         "due_soon": due_soon,
         "stats": {
