@@ -1504,6 +1504,7 @@ import argparse
 import html as html_lib
 import json
 import re
+import sys
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -1554,6 +1555,12 @@ def reg_payload(reg: Reg, today: date) -> dict:
 
 
 def main(argv=None, fetch=None, detail_fetch=None) -> int:
+    """Run the collector and print the JSON payload.
+
+    `fetch` and `detail_fetch` are fetch callables returning page HTML, the
+    same seam `fetch_all` and `fetch_detail` use, so a test can drive the
+    whole pipeline without the network.
+    """
     parser = argparse.ArgumentParser(
         description="Collect Indonesian HR / payroll / attendance regulation updates."
     )
@@ -1576,12 +1583,11 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
     known_ids = set(state.get("seen", {}))
     new_ids = {reg.bpk_id for reg in scoped} - known_ids
     if not args.no_detail:
-        detail_fetch = detail_fetch or fetch_detail
         for reg in scoped:
             if reg.bpk_id not in new_ids:
                 continue
             try:
-                dates = detail_fetch(reg.url)
+                dates = fetch_detail(reg.url, fetch=detail_fetch)
             except Exception:
                 continue
             reg.enacted_date = dates.enacted
@@ -1605,6 +1611,10 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
             "in_scope": len(scoped),
         },
     }
+    # A redirected Windows stdout uses the ANSI code page, which mangles the
+    # Indonesian text; force UTF-8 so the payload survives a redirect.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(payload, indent=2, ensure_ascii=False))
     return 0
 
@@ -1612,6 +1622,23 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 ```
+
+> **Correction applied while building this task (2026-12-09).** The snippet
+> above differs from the plan's first draft in two places, both required for
+> it to work:
+>
+> 1. `detail_fetch` is a **fetch callable returning page HTML**, the same
+>    seam as `fetch` - not a callable returning `DetailDates`. The plan's own
+>    test injects `detail_fetch=fake_fetch`, which returns the detail page
+>    HTML, so `main` parses it through the existing `fetch_detail(url,
+>    fetch=...)` helper. This also makes the end-to-end test exercise the
+>    real detail parser instead of skipping it.
+> 2. stdout is forced to UTF-8 before printing. A redirected Windows stdout
+>    uses the ANSI code page, which mangles the Indonesian text; without this
+>    the payload cannot be read back as UTF-8.
+>
+> The two `TestEndToEnd` cases and every other name in this task are
+> unchanged.
 
 - [ ] **Step 5: Run the test to verify it passes**
 

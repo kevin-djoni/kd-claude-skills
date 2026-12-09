@@ -456,8 +456,7 @@ def _quarantine(file_path: Path) -> None:
 def load_state(path) -> dict:
     """Read state; a missing or unusable file yields a fresh empty state.
 
-    A file that cannot be used - undecodable, not an object, or without a
-    `seen` mapping - is renamed aside rather than deleted, so the next save
+    An unusable file is renamed aside rather than deleted, so the next save
     cannot silently destroy the history it held.
     """
     file_path = Path(path)
