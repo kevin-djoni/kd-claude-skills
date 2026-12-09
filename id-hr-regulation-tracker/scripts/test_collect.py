@@ -157,7 +157,7 @@ class TestParseDetailPage(unittest.TestCase):
         self.assertIsNone(parse_indonesian_date("31 Februari 2026"))
 
 
-from collect import Reg, in_scope  # noqa: E402
+from collect import in_scope  # noqa: E402
 
 
 def _reg(kind: str) -> Reg:
@@ -581,6 +581,39 @@ class TestEmptyResultBaseline(unittest.TestCase):
         self.assertGreater(rows["jenis=217&tahun=2026"], 0)
 
 
+class TestStateStorage(unittest.TestCase):
+    """What the state file records about a rule and about the run itself."""
+
+    def test_the_stored_status_is_the_derived_one_not_the_relative_prose(self):
+        reg = Reg(
+            bpk_id="1", url="https://example.test/1", kind="Peraturan Menteri Ketenagakerjaan",
+            number="12", year="2026", title="t", abstract="",
+            status_text="Berlaku mulai 3 bulan yang lalu", category="", status_reg="",
+            effective_date="2027-01-06",
+        )
+        state = {"version": 1, "last_run": None, "seen": {}}
+        apply_state(state, [reg], [], date(2026, 12, 9))
+        self.assertEqual(state["seen"]["1"]["status"], "belum_berlaku")
+
+    def test_a_rule_without_an_effective_date_is_stored_as_unknown(self):
+        reg = Reg(
+            bpk_id="2", url="https://example.test/2", kind="Peraturan Pemerintah",
+            number="3", year="2026", title="t", abstract="",
+            status_text="Berlaku", category="", status_reg="",
+        )
+        state = {"version": 1, "last_run": None, "seen": {}}
+        apply_state(state, [reg], [], date(2026, 12, 9))
+        self.assertEqual(state["seen"]["2"]["status"], "unknown")
+
+    def test_the_stored_last_run_is_a_timestamp_with_an_offset(self):
+        state = {"version": 1, "last_run": None, "seen": {}}
+        apply_state(state, [], [], date(2026, 12, 9))
+        self.assertRegex(
+            state["last_run"],
+            r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$",
+        )
+
+
 class TestStatePersistence(unittest.TestCase):
     def test_missing_file_yields_an_empty_state(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -644,8 +677,6 @@ class TestStatePersistence(unittest.TestCase):
 
 import contextlib  # noqa: E402
 import io  # noqa: E402
-import json  # noqa: E402
-import tempfile  # noqa: E402
 
 from collect import main  # noqa: E402
 

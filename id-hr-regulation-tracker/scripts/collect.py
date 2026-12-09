@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 BPK_BASE = "https://peraturan.bpk.go.id"
@@ -667,20 +667,23 @@ def apply_state(state: dict, results: list[Reg], due_soon: list[dict], today: da
                 "first_seen": today.isoformat(),
                 "title": reg.title,
                 "kind": reg.kind,
-                "status": reg.status_text,
+                "status": derive_status(reg.effective_date, today),
                 "effective_date": reg.effective_date,
                 "notified_windows": [],
             },
         )
         if reg.effective_date:
             meta["effective_date"] = reg.effective_date
+        # The stored status is the derived one; the list page's relative prose
+        # ("Berlaku mulai 3 bulan yang lalu") means nothing once read back.
+        meta["status"] = derive_status(meta.get("effective_date"), today)
     for item in due_soon:
         meta = seen.get(item["bpk_id"])
         if not meta:
             continue
         merged = set(meta.get("notified_windows", [])) | set(item["windows_fired"])
         meta["notified_windows"] = sorted(merged, key=int)
-    state["last_run"] = today.isoformat()
+    state["last_run"] = datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 # --------------------------------------------------------------------------
