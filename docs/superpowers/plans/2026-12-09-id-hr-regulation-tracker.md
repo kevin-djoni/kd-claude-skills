@@ -8,6 +8,32 @@
 
 **Tech Stack:** Python 3.12 (standard library only — `urllib`, `re`, `html`, `json`, `dataclasses`, `concurrent.futures`, `unittest`), `surf` CLI for the web sweep, Claude Code skills framework.
 
+## Post-review amendments
+
+The final whole-branch review raised findings that the task plan above does not
+contain. They were applied after the plan was executed, in this order:
+
+- **Detail-page parse failure was silent.** `fetch_detail` returning all-None
+  dates must raise a `parse_error`, not leave every effective date null while
+  `sources_ok` stayed true. (`6a1f901`)
+- **`due_soon` entries were too thin to publish.** They now carry `url`,
+  `number`, `year`, `abstract`, `status` and `domain_hint`, and `category` /
+  `status_reg` are surfaced rather than discarded. (`9064ce9`)
+- **Composite citations were truncated.** `Nomor 168/PMK.05/2015` yielded
+  `168/PMK`; the number group now allows dots and takes the year from the
+  number's last segment. (`a2b0576`)
+- **A newly found rule was reported twice**, in both `new` and `due_soon`.
+  `main` now drops `due_soon` entries that are already in `new`. (`34e3fe3`)
+- **`empty_result` was all-or-nothing.** A per-query row-count baseline in
+  state now detects a filter that stopped returning rows. (`cafac88`)
+- **State stores a derived status and a timestamped `last_run`.** (`0f59aaa`)
+- **`SKILL.md` was corrected** on `due_soon` keys, the non-durable cron, the
+  working directory, Indonesian trigger terms, the P2/P3 failure rule, the
+  `domain_hint` mapping and the cross-section dedupe rule. (`db85a2f`)
+- **The reported error list is capped** with the true total in `error_count`.
+
+---
+
 ## Global Constraints
 
 - **Python 3.12, standard library only.** No `pip install`. `requests`, `bs4`, `lxml`, `pytest` are forbidden — `urllib` + `re` is sufficient and the regexes below are written against the real markup.
