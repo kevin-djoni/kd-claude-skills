@@ -1141,6 +1141,16 @@ class TestDiff(unittest.TestCase):
         _, due_again = diff(results, state, date(2026, 9, 11))
         self.assertEqual(due_again, [])
 
+    def test_a_revised_effective_date_is_persisted(self):
+        state = {
+            "version": 1, "last_run": None,
+            "seen": {"1": {"title": "t", "kind": "k", "status": "",
+                           "effective_date": "2026-04-06", "notified_windows": []}},
+        }
+        apply_state(state, [_make_reg("1", effective="2026-05-16")], [], date(2026, 2, 20))
+        self.assertEqual(state["seen"]["1"]["effective_date"], "2026-05-16")
+        self.assertEqual(state["seen"]["1"]["notified_windows"], [])
+
     def test_known_item_absent_from_results_still_gets_its_countdown(self):
         state = {
             "version": 1,
@@ -1193,20 +1203,34 @@ Then append the implementation:
 
 
 def load_state(path) -> dict:
-    """Read state; a missing or corrupt file yields a fresh empty state."""
+    """Read state; a missing or corrupt file yields a fresh empty state.
+
+    A corrupt file is renamed aside rather than deleted, so the next save
+    cannot silently destroy the history it held.
+    """
     file_path = Path(path)
     empty = {"version": 1, "last_run": None, "seen": {}}
     if not file_path.exists():
         return empty
     try:
         data = json.loads(file_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+    except (ValueError, OSError):
+        try:
+            file_path.replace(file_path.with_name(file_path.name + ".corrupt"))
+        except OSError:
+            pass
         return empty
     if not isinstance(data, dict):
         return empty
     data.setdefault("version", 1)
     data.setdefault("last_run", None)
-    data.setdefault("seen", {})
+    seen = data.get("seen")
+    if not isinstance(seen, dict):
+        data["seen"] = {}
+    else:
+        data["seen"] = {
+            bpk_id: meta for bpk_id, meta in seen.items() if isinstance(meta, dict)
+        }
     return data
 
 
@@ -1224,7 +1248,7 @@ def days_until(effective: str | None, today: date) -> int | None:
         return None
     try:
         target = date.fromisoformat(effective)
-    except ValueError:
+    except (ValueError, TypeError):
         return None
     return (target - today).days
 
@@ -1302,7 +1326,7 @@ def apply_state(state: dict, results: list[Reg], due_soon: list[dict], today: da
                 "notified_windows": [],
             },
         )
-        if reg.effective_date and not meta.get("effective_date"):
+        if reg.effective_date:
             meta["effective_date"] = reg.effective_date
     for item in due_soon:
         meta = seen.get(item["bpk_id"])
@@ -1313,6 +1337,50 @@ def apply_state(state: dict, results: list[Reg], due_soon: list[dict], today: da
     state["last_run"] = today.isoformat()
 ```
 
+- [ ] **Step 4: Add the state-persistence tests**
+
+Append to `id-hr-regulation-tracker/scripts/test_collect.py`:
+
+```python
+class TestStatePersistence(unittest.TestCase):
+    def test_missing_file_yields_an_empty_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = load_state(Path(tmp) / "nope.json")
+        self.assertEqual(state["seen"], {})
+
+    def test_corrupt_file_is_quarantined_not_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            path.write_bytes(b"ÿþ not json")
+            state = load_state(path)
+            self.assertEqual(state["seen"], {})
+            self.assertFalse(path.exists())
+            self.assertTrue(path.with_name("seen.json.corrupt").exists())
+
+    def test_a_shape_wrong_seen_is_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            path.write_text(json.dumps({"version": 1, "seen": []}), encoding="utf-8")
+            state = load_state(path)
+        self.assertEqual(state["seen"], {})
+
+    def test_save_then_load_round_trips(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            state = {"version": 1, "last_run": None, "seen": {"1": {"title": "t"}}}
+            save_state(path, state)
+            self.assertEqual(load_state(path), state)
+
+    def test_save_state_leaves_no_temp_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "seen.json"
+            save_state(path, {"version": 1, "last_run": None, "seen": {}})
+            self.assertFalse(path.with_name("seen.json.tmp").exists())
+```
+
+The test file needs `import json`, `import tempfile`, and `load_state` / `save_state` imported
+from `collect`. Add them following the file's existing import style.
+
 - [ ] **Step 5: Run the test to verify it passes**
 
 ```bash
@@ -1322,7 +1390,7 @@ python scripts/test_collect.py -v
 
 Expected: all tests report `ok`.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
 cd "D:/Kevin/Claude Skills/kd-claude-skills"
