@@ -42,7 +42,7 @@ Current behaviour: manual searching across government portals, discovered days-t
 - Regional: Perda, Pergub, Perbup, Perwali, Qanun, Perdasus
 - ASN / civil-service specific (BKN, SKBKN)
 - Sector-specific (OJK banking, mining, plantation, forestry)
-- Mahmakah Agung decisions — court rulings on disputes are not instruments you implement, and they arrive with no "effective date" for a countdown. Revisit only if the user asks for dispute-risk tracking.
+- Mahkamah Agung decisions — court rulings on disputes are not instruments you implement, and they arrive with no "effective date" for a countdown. Revisit only if the user asks for dispute-risk tracking.
 - Rumoured or unpublished changes — quarantined into an "unconfirmed signals" section, never presented as fact
 
 ---
