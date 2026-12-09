@@ -126,5 +126,33 @@ class TestParseDetailPage(unittest.TestCase):
         self.assertIsNone(parse_indonesian_date("31 Februari 2026"))
 
 
+from collect import Reg, in_scope  # noqa: E402
+
+
+def _reg(kind: str) -> Reg:
+    return Reg(
+        bpk_id="1", url="https://example.test/1", kind=kind, number="1", year="2026",
+        title="t", abstract="", status_text="", category="", status_reg="",
+    )
+
+
+class TestScopeFilter(unittest.TestCase):
+    def test_central_private_sector_rules_are_in_scope(self):
+        self.assertTrue(in_scope(_reg("Peraturan Menteri Ketenagakerjaan")))
+        self.assertTrue(in_scope(_reg("Peraturan Menteri Keuangan")))
+        self.assertTrue(in_scope(_reg("Peraturan Pemerintah (PP)")))
+        self.assertTrue(in_scope(_reg("Peraturan BPJS Ketenagakerjaan")))
+
+    def test_regional_rules_are_out_of_scope(self):
+        self.assertFalse(in_scope(_reg("Peraturan Daerah (Perda)")))
+        self.assertFalse(in_scope(_reg("Peraturan Gubernur (Pergub)")))
+        self.assertFalse(in_scope(_reg("Peraturan Bupati (Perbup)")))
+        self.assertFalse(in_scope(_reg("Peraturan Walikota (Perwali)")))
+
+    def test_asn_rules_are_out_of_scope(self):
+        self.assertFalse(in_scope(_reg("Peraturan Badan Kepegawaian Negara")))
+        self.assertFalse(in_scope(_reg("Keputusan Badan Kepegawaian Negara")))
+
+
 if __name__ == "__main__":
     unittest.main()

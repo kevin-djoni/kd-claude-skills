@@ -248,3 +248,27 @@ def parse_detail_page(doc: str) -> DetailDates:
         promulgated=parse_indonesian_date(fields.get("tanggal pengundangan", "")),
         effective=parse_indonesian_date(fields.get("tanggal berlaku", "")),
     )
+
+
+# --------------------------------------------------------------------------
+# scope - private-sector, central government only
+# --------------------------------------------------------------------------
+
+OUT_OF_SCOPE_PATTERNS = (
+    r"Peraturan Daerah",
+    r"Peraturan Gubernur",
+    r"Peraturan Bupati",
+    r"Peraturan Walikota",
+    r"Peraturan Daerah Khusus",
+    r"Peraturan Daerah Istimewa",
+    r"Qanun",
+    r"Badan Kepegawaian Negara",
+)
+
+
+def in_scope(reg: Reg) -> bool:
+    """True when the regulation can bind a private-sector employer."""
+    return not any(
+        re.search(pattern, reg.kind, re.IGNORECASE)
+        for pattern in OUT_OF_SCOPE_PATTERNS
+    )
