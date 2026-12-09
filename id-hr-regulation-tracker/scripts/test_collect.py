@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from collect import Reg, dedupe, parse_kind_number_year, parse_list_page  # noqa: E402
+from collect import parse_detail_page, parse_indonesian_date  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -84,6 +85,36 @@ class TestParseListPage(unittest.TestCase):
         for merged in (dedupe([plain, hinted]), dedupe([hinted, plain])):
             self.assertEqual(len(merged), 1)
             self.assertEqual(merged[0].domain_hint, "core-hr")
+
+
+class TestIndonesianDate(unittest.TestCase):
+    def test_parses_full_month_name(self):
+        self.assertEqual(parse_indonesian_date("27 Agustus 2026"), "2026-08-27")
+
+    def test_parses_short_month_names(self):
+        self.assertEqual(parse_indonesian_date("3 Mei 2026"), "2026-05-03")
+
+    def test_returns_none_for_unparseable_text(self):
+        self.assertIsNone(parse_indonesian_date("tidak ada tanggal"))
+
+
+class TestParseDetailPage(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        doc = (FIXTURES / "bpk_detail_page.html").read_text(encoding="utf-8", errors="replace")
+        cls.dates = parse_detail_page(doc)
+
+    def test_extracts_all_three_dates(self):
+        self.assertIsNotNone(self.dates.enacted)
+        self.assertIsNotNone(self.dates.promulgated)
+        self.assertIsNotNone(self.dates.effective)
+
+    def test_dates_are_iso_formatted(self):
+        for value in (self.dates.enacted, self.dates.promulgated, self.dates.effective):
+            self.assertRegex(value, r"^\d{4}-\d{2}-\d{2}$")
+
+    def test_missing_date_is_none_not_an_exception(self):
+        self.assertIsNone(parse_detail_page("<html><body>nothing here</body></html>").effective)
 
 
 if __name__ == "__main__":

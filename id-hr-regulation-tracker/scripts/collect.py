@@ -198,3 +198,49 @@ def dedupe(regs: list[Reg]) -> list[Reg]:
         elif previous.domain_hint is None and reg.domain_hint is not None:
             out[reg.bpk_id] = reg
     return list(out.values())
+
+
+# --------------------------------------------------------------------------
+# detail page parsing
+# --------------------------------------------------------------------------
+
+_DETAIL_FIELD = re.compile(
+    r'<div class="col-lg-3 fw-bold">(?P<label>[^<]+)</div>\s*'
+    r'<div class="col-lg-9">\s*<span>\s*(?P<value>[^<]+?)\s*</span>',
+    re.S,
+)
+
+_MONTHS_ID = {
+    "januari": 1, "februari": 2, "maret": 3, "april": 4, "mei": 5, "juni": 6,
+    "juli": 7, "agustus": 8, "september": 9, "oktober": 10, "november": 11,
+    "desember": 12,
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "jun": 6, "jul": 7, "agu": 8,
+    "agt": 8, "sep": 9, "okt": 10, "nov": 11, "des": 12,
+}
+
+_DATE_ID = re.compile(r"(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})")
+
+
+def parse_indonesian_date(text: str) -> str | None:
+    """Convert '27 Agustus 2026' to '2026-08-27'. Returns None if unparseable."""
+    match = _DATE_ID.search(text or "")
+    if not match:
+        return None
+    day, month_name, year = match.groups()
+    month = _MONTHS_ID.get(month_name.lower())
+    if not month:
+        return None
+    return f"{int(year):04d}-{month:02d}-{int(day):02d}"
+
+
+def parse_detail_page(doc: str) -> DetailDates:
+    """Extract the enacted / promulgated / effective dates from a BPK detail page."""
+    fields: dict[str, str] = {}
+    for match in _DETAIL_FIELD.finditer(doc):
+        label = match.group("label").strip().lower()
+        fields[label] = match.group("value")
+    return DetailDates(
+        enacted=parse_indonesian_date(fields.get("tanggal penetapan", "")),
+        promulgated=parse_indonesian_date(fields.get("tanggal pengundangan", "")),
+        effective=parse_indonesian_date(fields.get("tanggal berlaku", "")),
+    )
