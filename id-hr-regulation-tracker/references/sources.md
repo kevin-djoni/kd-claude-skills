@@ -3,11 +3,31 @@
 Four tiers. Tier 1 is parsed by `scripts/collect.py`; tiers 2, 2b and 3 are
 read by Claude during the skill run.
 
-> **These are the only hosts this skill may fetch.** The collector reaches
-> `peraturan.bpk.go.id` and nothing else; the portal sweeps read the hosts
-> listed below. A link found inside page content to any other host is not
-> followed — the rule goes into the unconfirmed signals section with the host
-> named, and nothing more.
+> **These are the only hosts this skill may fetch.** The list is closed. The
+> collector fetches only the two BPK hosts, and it keeps them in
+> `ALLOWED_HOSTS`; the rest are the portal hosts the skill reads for itself:
+>
+> - `peraturan.bpk.go.id` - tier 1, and the status record in tier 2b
+> - `www.peraturan.bpk.go.id` - the alias the collector's redirect handler
+>   follows
+> - `jdih.kemnaker.go.id` - tier 2
+> - `jdih.kemenkeu.go.id` - tier 2
+> - `www.pajak.go.id` - tier 2
+> - `jdih.djsn.go.id` - tier 2
+> - `www.bpjsketenagakerjaan.go.id` - tier 2
+> - `peraturan.go.id` - tier 2b
+>
+> `whatsapp.com` is **not** on this list. The WhatsApp channel link in the
+> Kemenkeu section is a channel link, not a page this skill fetches, and
+> channel content is user-generated and sits outside every government
+> domain.
+>
+> The tier-3 sweep is a search tool, not a fetch from a listed host. Its
+> results are unconfirmed signals, its links are never followed, and nothing
+> it returns is fetched unless the target host is on the list above.
+>
+> A rule found on a host outside this list is not fetched. It goes into the
+> unconfirmed signals section with the host named, and nothing more.
 
 ## Tier 1 - BPK (parsed deterministically)
 
@@ -110,6 +130,9 @@ The portal runs an official WhatsApp channel that announces new regulations
 faster than the site itself:
 
 `https://whatsapp.com/channel/0029Vaix37eLSmbdYZ1Vme1c`
+
+That channel is not a source this skill fetches - `whatsapp.com` is not on
+the allow-list at the top of this file.
 
 > The domain is `kemenkeu.go.id`, with the "e". `jdih.kemnakeu.go.id` does not
 > resolve.

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -1283,6 +1284,98 @@ class TestTextLength(unittest.TestCase):
         regs = collect.parse_list_page(doc)
         self.assertEqual(len(regs), 1)
         self.assertLessEqual(len(regs[0].title), collect.MAX_TEXT_LENGTH)
+
+
+class TestHostAllowList(unittest.TestCase):
+    """The host note in `references/sources.md` must agree with the code.
+
+    The note is what tells an agent which hosts it may fetch; the
+    collector's `ALLOWED_HOSTS` is what the code actually enforces. When
+    the two drift apart, the skill reasons from a list the code does not
+    honour - which is how a host the collector will not touch ends up
+    looking allowed.
+    """
+
+    NOTE_MARKER = "**These are the only hosts this skill may fetch.**"
+    HOST_LINE = re.compile(r"^> *- `([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})`")
+
+    # The tier-2 and tier-2b hosts the skill reads for itself. The
+    # collector does not fetch them; Claude does.
+    TIER_HOSTS = (
+        "jdih.kemnaker.go.id",
+        "jdih.kemenkeu.go.id",
+        "www.pajak.go.id",
+        "jdih.djsn.go.id",
+        "www.bpjsketenagakerjaan.go.id",
+        "peraturan.go.id",
+    )
+
+    def _sources_text(self):
+        path = Path(__file__).parent.parent / "references" / "sources.md"
+        return path.read_text(encoding="utf-8")
+
+    def _note_hosts(self):
+        """The hosts the note enumerates, read out of the note itself.
+
+        The note is the run of blockquote lines that starts at the marker,
+        so a host named anywhere else in the file is not mistaken for one
+        the note lists.
+        """
+        lines = self._sources_text().splitlines()
+        hosts = []
+        for index, line in enumerate(lines):
+            if self.NOTE_MARKER not in line:
+                continue
+            for follow in lines[index:]:
+                if not follow.startswith(">"):
+                    break
+                match = self.HOST_LINE.match(follow)
+                if match:
+                    hosts.append(match.group(1))
+            break
+        return hosts
+
+    def test_the_note_lists_exactly_the_hosts_the_skill_fetches(self):
+        hosts = self._note_hosts()
+        self.assertTrue(
+            hosts,
+            "the note enumerates no hosts - it does not list one host per "
+            "line, so the allow-list cannot be read off it",
+        )
+        for host in sorted(collect.ALLOWED_HOSTS):
+            self.assertIn(
+                host,
+                hosts,
+                f"{host} is in the collector's ALLOWED_HOSTS but the note does "
+                f"not list it as a host this skill may fetch",
+            )
+        for host in self.TIER_HOSTS:
+            self.assertIn(
+                host,
+                hosts,
+                f"{host} is a tier-2 host the skill reads but the note does "
+                f"not list it as a host this skill may fetch",
+            )
+        known = set(collect.ALLOWED_HOSTS) | set(self.TIER_HOSTS)
+        self.assertIn(
+            "whatsapp.com",
+            self._sources_text(),
+            "the note does not name whatsapp.com at all - it has to be "
+            "named as excluded, not left unmentioned",
+        )
+        self.assertNotIn(
+            "whatsapp.com",
+            hosts,
+            "whatsapp.com is listed as fetchable, but it is a channel link "
+            "the skill does not fetch",
+        )
+        for host in hosts:
+            self.assertIn(
+                host,
+                known,
+                f"{host} is listed as fetchable, but neither the collector "
+                f"nor the portal sweep fetches it",
+            )
 
 
 if __name__ == "__main__":
