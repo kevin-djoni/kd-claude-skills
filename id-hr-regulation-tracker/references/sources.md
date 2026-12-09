@@ -22,9 +22,16 @@ read by Claude during the skill run.
 > channel content is user-generated and sits outside every government
 > domain.
 >
+> A host named in a tier section without a URL is prose, not a fetch target:
+> the Kemenkeu spelling warning names `kemenkeu.go.id` and
+> `jdih.kemnakeu.go.id`, and the tier-2 reachability note names
+> `bpjsketenagakerjaan.go.id`. Fetch the URL the tier section gives, on the
+> host this list names.
+>
 > The tier-3 sweep is a search tool, not a fetch from a listed host. Its
-> results are unconfirmed signals, its links are never followed, and nothing
-> it returns is fetched unless the target host is on the list above.
+> results are unconfirmed signals and go nowhere else. A link it returns is
+> fetched only when its host is on the list above, and then only as the single
+> quoted URL argument to that fetch.
 >
 > A rule found on a host outside this list is not fetched. It goes into the
 > unconfirmed signals section with the host named, and nothing more.

@@ -1294,21 +1294,21 @@ class TestHostAllowList(unittest.TestCase):
     the two drift apart, the skill reasons from a list the code does not
     honour - which is how a host the collector will not touch ends up
     looking allowed.
+
+    The tier hosts are read out of the tier sections of `sources.md`
+    rather than listed here, so a host added to a tier table has to reach
+    the note without this file being edited.
     """
 
     NOTE_MARKER = "**These are the only hosts this skill may fetch.**"
     HOST_LINE = re.compile(r"^> *- `([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})`")
-
-    # The tier-2 and tier-2b hosts the skill reads for itself. The
-    # collector does not fetch them; Claude does.
-    TIER_HOSTS = (
-        "jdih.kemnaker.go.id",
-        "jdih.kemenkeu.go.id",
-        "www.pajak.go.id",
-        "jdih.djsn.go.id",
-        "www.bpjsketenagakerjaan.go.id",
-        "peraturan.go.id",
+    URL_HOST = re.compile(r"https?://([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})")
+    EXCLUSION = re.compile(
+        r"`([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})` is "
+        r"(?:\*\*not\*\* on this list|not on the allow-list)"
     )
+    TIER_START = "## Tier 1"
+    TIER_END = "## Tier 3"
 
     def _sources_text(self):
         path = Path(__file__).parent.parent / "references" / "sources.md"
@@ -1335,6 +1335,49 @@ class TestHostAllowList(unittest.TestCase):
             break
         return hosts
 
+    def _tier_section(self):
+        """The text of the tier sections - tier 1, tier 2 and tier 2b.
+
+        These are the sections that name fetch targets. Tier 3 is the web
+        sweep, which is a search tool and not a source of pages.
+        """
+        text = self._sources_text()
+        start = text.find(self.TIER_START)
+        end = text.find(self.TIER_END)
+        self.assertNotEqual(start, -1, f"sources.md has no {self.TIER_START} section")
+        self.assertNotEqual(end, -1, f"sources.md has no {self.TIER_END} section")
+        return text[start:end]
+
+    def _excluded_hosts(self):
+        """The hosts the file says it does not fetch.
+
+        A host the file excludes is not a fetch target, even when a URL
+        for it appears in a tier section - that is the WhatsApp channel
+        link, which the file names as excluded in two places.
+        """
+        return set(self.EXCLUSION.findall(self._sources_text()))
+
+    def _tier_hosts(self):
+        """The hosts the tier sections name as fetch targets.
+
+        A fetch target is a URL the tier sections give. Three kinds of
+        mention are not fetch targets, and each is left out for the
+        reason the file itself gives:
+
+        - the spelling warning names a domain, not a URL, so it carries
+          no scheme - `kemenkeu.go.id` and `jdih.kemnakeu.go.id` are not
+          fetched;
+        - a URL in a blockquote is a note - the DJSN note names a path
+          that redirects to a login, not a listing to read;
+        - a host the file excludes is excluded on purpose.
+        """
+        hosts = set()
+        for line in self._tier_section().splitlines():
+            if line.startswith(">"):
+                continue
+            hosts.update(self.URL_HOST.findall(line))
+        return hosts - self._excluded_hosts()
+
     def test_the_note_lists_exactly_the_hosts_the_skill_fetches(self):
         hosts = self._note_hosts()
         self.assertTrue(
@@ -1349,19 +1392,17 @@ class TestHostAllowList(unittest.TestCase):
                 f"{host} is in the collector's ALLOWED_HOSTS but the note does "
                 f"not list it as a host this skill may fetch",
             )
-        for host in self.TIER_HOSTS:
-            self.assertIn(
-                host,
-                hosts,
-                f"{host} is a tier-2 host the skill reads but the note does "
-                f"not list it as a host this skill may fetch",
-            )
-        known = set(collect.ALLOWED_HOSTS) | set(self.TIER_HOSTS)
         self.assertIn(
             "whatsapp.com",
             self._sources_text(),
             "the note does not name whatsapp.com at all - it has to be "
             "named as excluded, not left unmentioned",
+        )
+        self.assertIn(
+            "whatsapp.com",
+            self._excluded_hosts(),
+            "the file no longer says it does not fetch whatsapp.com - the "
+            "exclusion has to be stated, not implied",
         )
         self.assertNotIn(
             "whatsapp.com",
@@ -1369,12 +1410,23 @@ class TestHostAllowList(unittest.TestCase):
             "whatsapp.com is listed as fetchable, but it is a channel link "
             "the skill does not fetch",
         )
+        known = set(collect.ALLOWED_HOSTS) | self._tier_hosts()
         for host in hosts:
             self.assertIn(
                 host,
                 known,
                 f"{host} is listed as fetchable, but neither the collector "
-                f"nor the portal sweep fetches it",
+                f"nor the tier sections fetch it",
+            )
+
+    def test_the_note_lists_every_host_the_tier_sections_fetch(self):
+        hosts = self._note_hosts()
+        for host in sorted(self._tier_hosts()):
+            self.assertIn(
+                host,
+                hosts,
+                f"{host} is a host the tier sections fetch but the note does "
+                f"not list it as a host this skill may fetch",
             )
 
 
