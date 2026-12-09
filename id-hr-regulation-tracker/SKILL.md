@@ -12,10 +12,34 @@ The collector (`scripts/collect.py`) decides *what is new*. You decide *what
 matters* and *what it means for the product*. Do not re-derive newness by
 reading regulations yourself - run the collector and work from its output.
 
-**Working directory:** run the commands below from the skill directory
-`D:\Kevin\Claude Skills\kd-claude-skills\id-hr-regulation-tracker`. The
-repository root is `D:\Kevin\Claude Skills\kd-claude-skills`; the P5 git
-commands name it explicitly, so they work from either directory.
+**Working directory:** run the commands below from the skill directory — the
+folder that contains this `SKILL.md`. Every path in this file is relative to
+it, so the skill works from wherever it is installed.
+
+**Repository root:** the P5 commit step needs it. It is resolved in this
+order:
+
+1. `KD_SKILLS_ROOT` — an environment variable holding the absolute path to
+   the repository root.
+2. `config.json` in the skill directory — `{"repo_root": "/path/to/repo"}`.
+3. The nearest ancestor of the skill directory that contains a `.git`
+   directory — the usual case when the skill is a clone or a junction
+   inside the repository.
+
+Print the resolved value with:
+
+```bash
+REPO_ROOT="$(python3 scripts/paths.py repo-root || true)"
+```
+
+If it is empty, there is no repository on this device: write and render the
+digest as usual, and skip the commit in P5 with a plain note that the digest
+was written but not committed.
+
+If it is set but the directory does not exist, the configured path is wrong:
+skip the commit, say plainly that the configured path does not exist, and
+still write and render the digest. The digest is the product; the commit is
+the audit trail.
 
 ## When to trigger
 
@@ -52,11 +76,11 @@ list of clients - the scope is fixed by `references/scope.md`.
 Run the collector directly when you need the payload on stdout:
 
 ```bash
-python scripts/collect.py
+python3 scripts/collect.py
 ```
 
 The payload is written as UTF-8. On Windows, read it with
-`python scripts/collect.py > payload.json` and then
+`python3 scripts/collect.py > payload.json` and then
 `json.load(open("payload.json", encoding="utf-8"))` rather than piping it
 through the console, which would otherwise decode it as cp1252.
 
@@ -368,7 +392,7 @@ state the run date and that the sources were reachable.
    viewer:
 
    ```bash
-   python scripts/render_pdf.py reports/YYYY-MM-DD.md reports/YYYY-MM-DD.pdf
+   python3 scripts/render_pdf.py reports/YYYY-MM-DD.md reports/YYYY-MM-DD.pdf
    ```
 
    The renderer uses whichever of Chrome or Edge is installed - there is
@@ -379,14 +403,24 @@ state the run date and that the sources were reachable.
    initiative:
 
    ```bash
-   git -C "D:\Kevin\Claude Skills\kd-claude-skills" add id-hr-regulation-tracker/reports/YYYY-MM-DD.md id-hr-regulation-tracker/reports/YYYY-MM-DD.pdf
-   git -C "D:\Kevin\Claude Skills\kd-claude-skills" commit -m "docs(regulation-tracker): digest YYYY-MM-DD"
+   REPO_ROOT="$(python3 scripts/paths.py repo-root || true)"
+   git -C "$REPO_ROOT" add id-hr-regulation-tracker/reports/YYYY-MM-DD.md id-hr-regulation-tracker/reports/YYYY-MM-DD.pdf
+   git -C "$REPO_ROOT" commit -m "docs(regulation-tracker): digest YYYY-MM-DD"
    ```
 
-   The repo is the audit trail of what was tracked and when. Without the
-   commit the working tree stays dirty and the history is lost on the next
-   clone - so say that the report is written and uncommitted, and let the
-   user decide when to commit it.
+   Resolve `REPO_ROOT` in the same shell as the commit, then run the two git
+   commands only when it is not empty. The two report paths are relative to
+   the repository root, not to the skill directory. The repo is the audit
+   trail of what was tracked and when. Without the commit the working tree
+   stays dirty and the history is lost on the next clone - so say that the
+   report is written and uncommitted, and let the user decide when to
+   commit it.
+
+   If `REPO_ROOT` is empty, skip the commit and note that the digest was
+   written but not committed. If it names a directory that does not exist,
+   skip the commit and say plainly that the configured path does not exist.
+   Either way the digest is still written and rendered - the digest is the
+   product; the commit is the audit trail.
 4. If **any** entry is MATERIAL, send a `PushNotification` with one line
    naming the count and the most urgent deadline. Keep it under 200
    characters.
@@ -433,8 +467,9 @@ build; it is left in the call because a future build may honour it. A Claude
 cron only fires while Claude Code is running and idle - it is not a
 background daemon.
 
-**For a genuinely unattended collection**, use Windows Task Scheduler to run
-`python scripts/collect.py` on a schedule and write its JSON output to a
+**For a genuinely unattended collection**, use the scheduler your operating
+system provides - Windows Task Scheduler, launchd or cron - to run
+`python3 scripts/collect.py` on a schedule and write its JSON output to a
 file. That covers collection only - the digest, the materiality verdict and
 the notification still need a Claude session.
 
