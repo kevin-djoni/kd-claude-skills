@@ -11,6 +11,7 @@ import html as html_lib
 import json
 import re
 import sys
+import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -24,7 +25,8 @@ BPK_DETAIL = f"{BPK_BASE}/Details"
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) kd-claude-skills/1.0"
 HTTP_TIMEOUT = 30
 MAX_WORKERS = 8
-MAX_PAGES_PER_QUERY = 10
+MAX_PAGES_PER_QUERY = 120
+REQUEST_DELAY = 0.2
 COUNTDOWN_WINDOWS = (90, 30, 7)
 
 
@@ -302,6 +304,7 @@ def build_queries(years: list[int]) -> list[Query]:
 
 
 def http_get(url: str) -> str:
+    time.sleep(REQUEST_DELAY)
     request = urllib.request.Request(
         url,
         headers={"User-Agent": USER_AGENT, "Accept-Language": "id-ID,id;q=0.9"},
@@ -645,6 +648,7 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
         years = [today.year, today.year - 1]
 
     state = load_state(args.state)
+    first_run = not state.get("seen")
     queries = build_queries(years)
     raw_results, errors = fetch_all(queries, fetch=fetch)
     unique_results = dedupe(raw_results)
@@ -653,16 +657,22 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
     known_ids = set(state.get("seen", {}))
     new_ids = {reg.bpk_id for reg in scoped} - known_ids
     if not args.no_detail:
-        for reg in scoped:
-            if reg.bpk_id not in new_ids:
-                continue
-            try:
-                dates = fetch_detail(reg.url, fetch=detail_fetch)
-            except Exception:
-                continue
-            reg.enacted_date = dates.enacted
-            reg.promulgated_date = dates.promulgated
-            reg.effective_date = dates.effective
+        pending = [reg for reg in scoped if reg.bpk_id in new_ids]
+        if pending:
+            with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+                futures = {
+                    pool.submit(fetch_detail, reg.url, detail_fetch): reg
+                    for reg in pending
+                }
+                for future in as_completed(futures):
+                    reg = futures[future]
+                    try:
+                        dates = future.result()
+                    except Exception:
+                        continue
+                    reg.enacted_date = dates.enacted
+                    reg.promulgated_date = dates.promulgated
+                    reg.effective_date = dates.effective
 
     new_items, due_soon = diff(scoped, state, today)
     apply_state(state, scoped, due_soon, today)
@@ -670,6 +680,7 @@ def main(argv=None, fetch=None, detail_fetch=None) -> int:
 
     payload = {
         "run_date": today.isoformat(),
+        "first_run": first_run,
         "sources_ok": not errors,
         "errors": [asdict(error) for error in errors],
         "new": [reg_payload(reg, today) for reg in new_items],

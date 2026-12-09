@@ -177,6 +177,7 @@ class TestScopeFilterAgainstRealMarkup(unittest.TestCase):
 
 from collect import (  # noqa: E402
     JENIS_QUERIES,
+    MAX_PAGES_PER_QUERY,
     TEMA_QUERIES,
     Query,
     build_queries,
@@ -250,7 +251,7 @@ class TestFetchAll(unittest.TestCase):
 
     def test_a_result_set_deeper_than_the_cap_is_reported_as_truncated(self):
         page_one = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
-        deep = page_one.replace("&amp;p=2", "&amp;p=63")
+        deep = page_one.replace("&amp;p=2", f"&amp;p={MAX_PAGES_PER_QUERY + 1}")
 
         _, errors = fetch_all(
             [Query(filter="jenis", filter_id=105, year=2026)],
@@ -492,6 +493,56 @@ class TestEndToEnd(unittest.TestCase):
             payload = json.loads(buffer.getvalue())
 
         self.assertEqual(len(payload["new"]), 0)
+
+    def test_first_run_flag_is_set_only_on_the_first_run(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        detail_doc = (FIXTURES / "bpk_detail_page.html").read_text(encoding="utf-8", errors="replace")
+
+        def fake_fetch(url):
+            return detail_doc if "/Details/" in url else list_doc
+
+        payloads = []
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            for _ in range(2):
+                buffer = io.StringIO()
+                with contextlib.redirect_stdout(buffer):
+                    main(["--state", str(state_path)], fetch=fake_fetch, detail_fetch=fake_fetch)
+                payloads.append(json.loads(buffer.getvalue()))
+
+        self.assertTrue(payloads[0]["first_run"])
+        self.assertFalse(payloads[1]["first_run"])
+
+    def test_only_new_items_are_enriched(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        detail_doc = (FIXTURES / "bpk_detail_page.html").read_text(encoding="utf-8", errors="replace")
+        detail_calls = []
+
+        def fake_fetch(url):
+            return detail_doc if "/Details/" in url else list_doc
+
+        def counting_detail_fetch(url):
+            detail_calls.append(url)
+            return detail_doc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                main(
+                    ["--state", str(state_path)],
+                    fetch=fake_fetch,
+                    detail_fetch=counting_detail_fetch,
+                )
+            first_run_calls = len(detail_calls)
+            with contextlib.redirect_stdout(io.StringIO()):
+                main(
+                    ["--state", str(state_path)],
+                    fetch=fake_fetch,
+                    detail_fetch=counting_detail_fetch,
+                )
+
+        self.assertGreater(first_run_calls, 0)
+        self.assertEqual(len(detail_calls), first_run_calls)
 
 
 if __name__ == "__main__":
