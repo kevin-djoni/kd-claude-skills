@@ -37,6 +37,23 @@ class TestFindGitRoot(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(paths.find_git_root(Path(tmp) / "nowhere"))
 
+    def test_a_git_file_is_also_a_root(self):
+        """A worktree's `.git` is a file that points elsewhere, not a directory."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            (repo / ".git").write_text("gitdir: /somewhere/else\n", encoding="utf-8")
+            self.assertEqual(paths.find_git_root(repo), repo.resolve())
+
+
+class TestSkillDir(unittest.TestCase):
+    def test_the_skill_directory_is_derived_from_this_file(self):
+        """The location comes from `__file__`, never from a hardcoded path."""
+        self.assertEqual(paths.skill_dir(), Path(paths.__file__).resolve().parent.parent)
+
+    def test_the_skill_directory_holds_the_skill_file(self):
+        self.assertTrue((paths.skill_dir() / "SKILL.md").exists())
+
 
 class TestRepoRoot(unittest.TestCase):
     def test_the_environment_variable_wins_over_everything(self):
@@ -140,6 +157,56 @@ class TestRepoRoot(unittest.TestCase):
             with mock.patch.dict(os.environ, {}, clear=False):
                 os.environ.pop(paths.ENV_REPO_ROOT, None)
                 root = paths.repo_root(skill_dir=skill, cwd=Path(tmp))
+            self.assertIsNone(root)
+
+    def test_an_override_for_a_user_that_does_not_exist_is_ignored(self):
+        """`~name` for an unknown user cannot be expanded: no answer, no crash."""
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp) / "skill"
+            skill.mkdir()
+            with mock.patch.dict(os.environ, {paths.ENV_REPO_ROOT: "~nosuchuser1234/x"}):
+                root = paths.repo_root(skill_dir=skill, cwd=Path(tmp))
+            self.assertIsNone(root)
+
+    def test_a_config_root_for_a_user_that_does_not_exist_is_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp) / "skill"
+            skill.mkdir()
+            (skill / "config.json").write_text(
+                json.dumps({"repo_root": "~nosuchuser1234/x"}), encoding="utf-8"
+            )
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop(paths.ENV_REPO_ROOT, None)
+                root = paths.repo_root(skill_dir=skill, cwd=Path(tmp))
+            self.assertIsNone(root)
+
+    def test_a_working_directory_that_cannot_be_read_is_not_an_anchor(self):
+        """A working directory that cannot be read is no answer, not a crash."""
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp) / "skill"
+            skill.mkdir()
+            gone = FileNotFoundError(2, "No such file or directory")
+            with mock.patch.object(Path, "cwd", side_effect=gone):
+                root = paths.repo_root(skill_dir=skill, cwd=None)
+            self.assertIsNone(root)
+
+    def test_a_deleted_working_directory_leaves_no_anchor(self):
+        """The real thing: a directory removed underneath the running process."""
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp) / "skill"
+            skill.mkdir()
+            removed = Path(tmp) / "removed"
+            removed.mkdir()
+            previous = os.getcwd()
+            try:
+                os.chdir(removed)
+                try:
+                    os.rmdir(removed)
+                except OSError:
+                    self.skipTest("this platform does not allow removing the working directory")
+                root = paths.repo_root(skill_dir=skill, cwd=None)
+            finally:
+                os.chdir(previous)
             self.assertIsNone(root)
 
 
