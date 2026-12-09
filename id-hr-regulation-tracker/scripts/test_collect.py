@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -12,6 +13,25 @@ from collect import parse_detail_page, parse_indonesian_date  # noqa: E402
 from collect import load_state, save_state  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+_MONTH_NAMES = (
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+)
+
+
+def _detail_doc_with_effective(days_ahead: int) -> str:
+    """A minimal BPK detail page whose only date is the effective date.
+
+    The date is relative to today so the countdown window stays inside the
+    test whatever day the suite runs on.
+    """
+    target = date.today() + timedelta(days=days_ahead)
+    value = f"{target.day} {_MONTH_NAMES[target.month - 1]} {target.year}"
+    return (
+        '<div class="col-lg-3 fw-bold">Tanggal Berlaku</div>'
+        f'<div class="col-lg-9"><span> {value} </span></div>'
+    )
 
 
 class TestKindNumberYear(unittest.TestCase):
@@ -290,8 +310,6 @@ class TestFetchAll(unittest.TestCase):
         self.assertFalse(any(e.reason == "empty_result" for e in errors))
 
 
-from datetime import date  # noqa: E402
-
 from collect import apply_state, days_until, diff, due_windows, reg_payload  # noqa: E402
 
 
@@ -368,6 +386,96 @@ class TestDiff(unittest.TestCase):
         _, due = diff([], state, date(2026, 9, 10))
         self.assertEqual(len(due), 1)
         self.assertEqual(due[0]["bpk_id"], "333")
+
+
+class TestDueSoonPayload(unittest.TestCase):
+    """A due_soon entry must carry the citation the digest has to print."""
+
+    def _reg(self) -> Reg:
+        return Reg(
+            bpk_id="404",
+            url="https://peraturan.bpk.go.id/Details/404/peraturan-menteri-ketenagakerjaan",
+            kind="Peraturan Menteri Ketenagakerjaan",
+            number="27", year="2026", title="Contoh Peraturan",
+            abstract="Ringkasan abstrak peraturan.",
+            status_text="Berlaku mulai 3 bulan yang lalu",
+            category="Peraturan Menteri Ketenagakerjaan", status_reg="Mengubah",
+            effective_date=(date.today() + timedelta(days=45)).isoformat(),
+            domain_hint="core-hr",
+        )
+
+    def test_a_due_soon_entry_carries_the_full_citation(self):
+        reg = self._reg()
+        state = {"version": 1, "last_run": None, "seen": {}}
+        _, due = diff([reg], state, date.today())
+        self.assertEqual(len(due), 1)
+        entry = due[0]
+        self.assertEqual(entry["url"], reg.url)
+        self.assertEqual(entry["number"], "27")
+        self.assertEqual(entry["year"], "2026")
+        self.assertEqual(entry["abstract"], reg.abstract)
+        self.assertEqual(entry["status"], "belum_berlaku")
+        self.assertEqual(entry["domain_hint"], "core-hr")
+        self.assertEqual(entry["category"], reg.category)
+        self.assertEqual(entry["status_reg"], "Mengubah")
+
+    def test_a_rule_that_dropped_out_of_the_results_keeps_only_what_state_holds(self):
+        state = {
+            "version": 1, "last_run": None,
+            "seen": {
+                "555": {
+                    "title": "Judul lama", "kind": "Peraturan Pemerintah",
+                    "status": "belum_berlaku",
+                    "effective_date": (date.today() + timedelta(days=45)).isoformat(),
+                    "notified_windows": [],
+                }
+            },
+        }
+        _, due = diff([], state, date.today())
+        self.assertEqual(len(due), 1)
+        entry = due[0]
+        self.assertEqual(entry["title"], "Judul lama")
+        self.assertEqual(entry["kind"], "Peraturan Pemerintah")
+        self.assertEqual(entry["status"], "belum_berlaku")
+        self.assertIsNone(entry["url"])
+        self.assertIsNone(entry["number"])
+        self.assertIsNone(entry["domain_hint"])
+
+    def test_the_payload_carries_the_citation_of_a_due_soon_rule(self):
+        list_doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        seed = parse_list_page(list_doc)[0]
+        state = {
+            "version": 1, "last_run": None,
+            "seen": {
+                seed.bpk_id: {
+                    "first_seen": "2026-01-01", "title": seed.title, "kind": seed.kind,
+                    "status": "belum_berlaku",
+                    "effective_date": (date.today() + timedelta(days=45)).isoformat(),
+                    "notified_windows": [],
+                }
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "seen.json"
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                main(
+                    ["--state", str(state_path)],
+                    fetch=lambda url: list_doc,
+                    detail_fetch=lambda url: _detail_doc_with_effective(45),
+                )
+            payload = json.loads(buffer.getvalue())
+
+        entry = next(e for e in payload["due_soon"] if e["bpk_id"] == seed.bpk_id)
+        self.assertEqual(entry["url"], seed.url)
+        self.assertEqual(entry["number"], seed.number)
+        self.assertEqual(entry["year"], seed.year)
+        self.assertEqual(entry["status"], "belum_berlaku")
+        self.assertIsNotNone(entry["domain_hint"])
+        self.assertTrue(entry["abstract"])
+        self.assertEqual(entry["category"], seed.category)
+        self.assertEqual(entry["status_reg"], seed.status_reg)
 
 
 class TestStatePersistence(unittest.TestCase):
@@ -594,6 +702,17 @@ class TestRegPayloadStatus(unittest.TestCase):
     def test_a_missing_date_is_unknown(self):
         payload = reg_payload(self._reg(None), date(2026, 12, 9))
         self.assertEqual(payload["status"], "unknown")
+
+    def test_the_payload_carries_the_category_and_the_amendment_flag(self):
+        reg = Reg(
+            bpk_id="1", url="https://example.test/1", kind="Peraturan Menteri Ketenagakerjaan",
+            number="12", year="2026", title="t", abstract="a", status_text="Berlaku",
+            category="Peraturan Menteri Ketenagakerjaan", status_reg="Mencabut",
+            effective_date="2026-08-27",
+        )
+        payload = reg_payload(reg, date(2026, 12, 9))
+        self.assertEqual(payload["category"], "Peraturan Menteri Ketenagakerjaan")
+        self.assertEqual(payload["status_reg"], "Mencabut")
 
 
 if __name__ == "__main__":

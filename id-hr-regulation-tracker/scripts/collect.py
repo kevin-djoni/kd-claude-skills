@@ -550,6 +550,18 @@ def due_windows(days: int | None, notified: set[str]) -> list[str]:
     ]
 
 
+def derive_status(effective_date: str | None, today: date) -> str:
+    """'belum_berlaku' before the effective date, 'berlaku' once it has
+    passed, 'unknown' when there is no date.
+
+    The list page's status text is relative ('3 bulan yang lalu') and cannot
+    be compared against a date, so the effective date is the only source.
+    """
+    if not effective_date:
+        return "unknown"
+    return "belum_berlaku" if effective_date > today.isoformat() else "berlaku"
+
+
 def diff(results: list[Reg], state: dict, today: date):
     """Split results into (newly seen, due soon). Pure - does not mutate state."""
     seen = state.get("seen", {})
@@ -564,6 +576,7 @@ def diff(results: list[Reg], state: dict, today: date):
     kinds: dict[str, str] = {
         bpk_id: meta.get("kind", "") for bpk_id, meta in seen.items()
     }
+    by_id = {reg.bpk_id: reg for reg in results}
     for reg in results:
         if reg.effective_date:
             effective[reg.bpk_id] = reg.effective_date
@@ -579,15 +592,26 @@ def diff(results: list[Reg], state: dict, today: date):
         fired = due_windows(remaining, set(meta.get("notified_windows", [])))
         if not fired:
             continue
+        # A rule still in the results carries its full citation; one that has
+        # dropped out of them keeps only what the state holds.
+        reg = by_id.get(bpk_id)
         due_soon.append(
             {
                 "bpk_id": bpk_id,
-                "title": titles.get(bpk_id, ""),
+                "url": reg.url if reg else None,
                 "kind": kinds.get(bpk_id, ""),
+                "number": reg.number if reg else None,
+                "year": reg.year if reg else None,
+                "title": titles.get(bpk_id, ""),
+                "abstract": reg.abstract if reg else None,
+                "status": derive_status(effective_date, today),
                 "effective_date": effective_date,
                 "days_until": remaining,
                 "window": fired[-1],
                 "windows_fired": fired,
+                "domain_hint": reg.domain_hint if reg else None,
+                "category": reg.category if reg else None,
+                "status_reg": reg.status_reg if reg else None,
             }
         )
     return new_items, due_soon
@@ -633,12 +657,6 @@ def reg_payload(reg: Reg, today: date) -> dict:
     page, whose status text is relative ('3 bulan yang lalu') and cannot
     be compared against today's date.
     """
-    if reg.effective_date is None:
-        status = "unknown"
-    elif reg.effective_date > today.isoformat():
-        status = "belum_berlaku"
-    else:
-        status = "berlaku"
     return {
         "bpk_id": reg.bpk_id,
         "url": reg.url,
@@ -648,11 +666,13 @@ def reg_payload(reg: Reg, today: date) -> dict:
         "title": reg.title,
         "abstract": reg.abstract,
         "status_text": reg.status_text,
-        "status": status,
+        "status": derive_status(reg.effective_date, today),
         "effective_date": reg.effective_date,
         "promulgated_date": reg.promulgated_date,
         "enacted_date": reg.enacted_date,
         "domain_hint": reg.domain_hint,
+        "category": reg.category,
+        "status_reg": reg.status_reg,
         "source": reg.source,
     }
 
