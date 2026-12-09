@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import html as html_lib
 import re
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date
 
@@ -273,3 +276,91 @@ def in_scope(reg: Reg) -> bool:
         re.search(pattern, reg.kind, re.IGNORECASE)
         for pattern in OUT_OF_SCOPE_PATTERNS
     )
+
+
+# --------------------------------------------------------------------------
+# fetching
+# --------------------------------------------------------------------------
+
+
+def build_queries(years: list[int]) -> list[Query]:
+    """Every jenis and tema filter, for every requested year."""
+    queries: list[Query] = []
+    for year in years:
+        for filter_id, _domain in JENIS_QUERIES:
+            queries.append(Query(filter="jenis", filter_id=filter_id, year=year))
+        for filter_id, domain in TEMA_QUERIES:
+            queries.append(
+                Query(filter="tema", filter_id=filter_id, year=year, domain_hint=domain)
+            )
+    return queries
+
+
+def http_get(url: str) -> str:
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": USER_AGENT, "Accept-Language": "id-ID,id;q=0.9"},
+    )
+    with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as response:
+        if response.status != 200:
+            raise RuntimeError(f"HTTP {response.status}")
+        return response.read().decode("utf-8", errors="replace")
+
+
+def _query_label(query: Query) -> str:
+    return f"{query.filter}={query.filter_id}&tahun={query.year}"
+
+
+def _run_query(query: Query, fetch) -> list[Reg]:
+    url = f"{BPK_SEARCH}?" + urllib.parse.urlencode(
+        {query.filter: query.filter_id, "tahun": query.year}
+    )
+    regs = parse_list_page(fetch(url))
+    for reg in regs:
+        if reg.domain_hint is None:
+            reg.domain_hint = query.domain_hint
+    return regs
+
+
+def fetch_all(queries: list[Query], fetch=None):
+    """Run every query concurrently. Returns (regs, errors). Never raises."""
+    fetch = fetch or http_get
+    results: list[Reg] = []
+    errors: list[FetchError] = []
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        futures = {pool.submit(_run_query, query, fetch): query for query in queries}
+        for future in as_completed(futures):
+            query = futures[future]
+            try:
+                results.extend(future.result())
+            except Exception as exc:
+                errors.append(
+                    FetchError(
+                        source=_query_label(query),
+                        reason="unreachable",
+                        detail=f"{type(exc).__name__}: {exc}",
+                    )
+                )
+    if not results:
+        errors.append(
+            FetchError(
+                source="bpk",
+                reason="empty_result",
+                detail=(
+                    f"all {len(queries)} queries returned zero rows - the search "
+                    "page markup may have changed"
+                ),
+            )
+        )
+    return results, errors
+
+
+def fetch_detail(url: str, fetch=None) -> DetailDates:
+    """Fetch and parse one detail page.
+
+    A BPK template change makes every date come back None rather than
+    raising, so the caller must treat an all-None result as a parse
+    failure, not as data.
+    """
+    fetch = fetch or http_get
+    return parse_detail_page(fetch(url))

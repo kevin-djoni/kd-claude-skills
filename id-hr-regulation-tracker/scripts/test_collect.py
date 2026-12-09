@@ -172,5 +172,52 @@ class TestScopeFilterAgainstRealMarkup(unittest.TestCase):
             self.assertFalse(in_scope(reg), f"{reg.kind} should be out of scope")
 
 
+from collect import (  # noqa: E402
+    JENIS_QUERIES,
+    TEMA_QUERIES,
+    Query,
+    build_queries,
+    fetch_all,
+)
+
+
+class TestBuildQueries(unittest.TestCase):
+    def test_covers_every_filter_for_every_year(self):
+        queries = build_queries([2025, 2026])
+        self.assertEqual(len(queries), 2 * (len(JENIS_QUERIES) + len(TEMA_QUERIES)))
+
+    def test_tema_queries_carry_a_domain_hint(self):
+        queries = build_queries([2026])
+        tema = [q for q in queries if q.filter == "tema"]
+        self.assertTrue(tema)
+        self.assertTrue(all(q.domain_hint for q in tema))
+
+
+class TestFetchAll(unittest.TestCase):
+    def test_unreachable_source_is_reported_not_raised(self):
+        def boom(url):
+            raise OSError("connection reset")
+
+        results, errors = fetch_all([Query(filter="jenis", filter_id=105, year=2026)], fetch=boom)
+        self.assertEqual(results, [])
+        self.assertTrue(any(e.reason == "unreachable" for e in errors))
+
+    def test_all_empty_is_flagged_as_empty_result(self):
+        def blank(url):
+            return "<html><body></body></html>"
+
+        results, errors = fetch_all([Query(filter="jenis", filter_id=105, year=2026)], fetch=blank)
+        self.assertEqual(results, [])
+        self.assertTrue(any(e.reason == "empty_result" for e in errors))
+
+    def test_successful_fetch_parses_rows(self):
+        doc = (FIXTURES / "bpk_list_page.html").read_text(encoding="utf-8", errors="replace")
+        results, errors = fetch_all(
+            [Query(filter="jenis", filter_id=105, year=2026)], fetch=lambda url: doc
+        )
+        self.assertGreaterEqual(len(results), 5)
+        self.assertEqual(errors, [])
+
+
 if __name__ == "__main__":
     unittest.main()
