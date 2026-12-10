@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import collect  # noqa: E402
 import fetching  # noqa: E402
 
 
@@ -252,6 +253,37 @@ class TestHostAllowList(unittest.TestCase):
     TIER_START = "## Tier 1"
     TIER_END = "## Tier 3"
 
+    # The constants `fetching.http_get` reads at call time. They belong to
+    # `fetching` alone; `collect` must not carry them. `MAX_TEXT_LENGTH` is
+    # not here on purpose - it bounds parsed text, not fetched bytes, so it
+    # stays in `collect`.
+    FETCH_CONSTANTS = (
+        "ALLOWED_HOSTS",
+        "ALLOWED_SCHEMES",
+        "ALLOWED_PORTS",
+        "MAX_RESPONSE_BYTES",
+    )
+
+    def _assert_the_constants_live_only_in_fetching(self):
+        """`collect` must not carry the fetch constants.
+
+        `http_get` reads these constants at call time from `fetching`'s
+        own globals, and the tests patch them by module path. If `collect`
+        held a copy - say `from fetching import ALLOWED_HOSTS` - then
+        `patch.object(collect, "ALLOWED_HOSTS", ...)` would rebind the copy
+        in `collect`'s namespace while `fetching.http_get` read the
+        original. The patch would reach the copy and not the code under
+        test, so the test would pass while testing nothing.
+        """
+        for name in self.FETCH_CONSTANTS:
+            self.assertFalse(
+                hasattr(collect, name),
+                f"collect.py must not carry {name}: it belongs to fetching.py. "
+                f"A copy in collect's namespace would take the patched value "
+                f"while fetching.http_get reads the original, so the patch "
+                f"would reach the copy and test nothing.",
+            )
+
     def _sources_text(self):
         path = Path(__file__).parent.parent / "references" / "sources.md"
         return path.read_text(encoding="utf-8")
@@ -321,6 +353,7 @@ class TestHostAllowList(unittest.TestCase):
         return hosts - self._excluded_hosts()
 
     def test_the_note_lists_exactly_the_hosts_the_skill_fetches(self):
+        self._assert_the_constants_live_only_in_fetching()
         hosts = self._note_hosts()
         self.assertTrue(
             hosts,

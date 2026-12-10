@@ -381,7 +381,7 @@ def in_scope(reg: Reg) -> bool:
 
 
 # --------------------------------------------------------------------------
-# fetching
+# collecting pages - which pages to fetch, and what to keep from them
 # --------------------------------------------------------------------------
 
 

@@ -5,7 +5,8 @@ read by Claude during the skill run.
 
 > **These are the only hosts this skill may fetch.** The list is closed. The
 > collector fetches only the two BPK hosts, and it keeps them in
-> `ALLOWED_HOSTS`; the rest are the portal hosts the skill reads for itself:
+> `ALLOWED_HOSTS` (`scripts/fetching.py`); the rest are the portal hosts the
+> skill reads for itself:
 >
 > - `peraturan.bpk.go.id` - tier 1, and the status record in tier 2b
 > - `www.peraturan.bpk.go.id` - the alias the collector's redirect handler
