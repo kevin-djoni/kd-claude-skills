@@ -316,7 +316,7 @@ class TestNoBrowser(unittest.TestCase):
         with unittest.mock.patch.object(render_pdf, "find_browser", lambda: None):
             with self.assertRaises(SystemExit) as caught:
                 render_pdf.render("nowhere.md", "nowhere.pdf")
-        self.assertIn("No Chrome or Edge found", str(caught.exception))
+        self.assertIn("No Chromium-family browser found", str(caught.exception))
 
 
 class TestSandboxRetry(unittest.TestCase):
@@ -404,6 +404,7 @@ class TestSandboxRetry(unittest.TestCase):
         with self.assertRaises(SystemExit) as caught:
             self._render_with(run)
         self.assertIn("The browser could not render the digest", str(caught.exception))
+        self.assertIn("Permission denied", str(caught.exception))
 
 
 if __name__ == "__main__":

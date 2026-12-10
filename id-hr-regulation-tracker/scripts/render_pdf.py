@@ -404,8 +404,8 @@ def render(markdown_path: str, pdf_path: str) -> str:
     browser = find_browser()
     if not browser:
         raise SystemExit(
-            "No Chrome or Edge found. Install one, or open the .md and print it "
-            "to PDF from the browser."
+            "No Chromium-family browser found. Install one, or open the .md "
+            "and print it to PDF from the browser."
         )
 
     text = Path(markdown_path).read_text(encoding="utf-8")
@@ -441,8 +441,9 @@ def render(markdown_path: str, pdf_path: str) -> str:
                 )
             except (subprocess.CalledProcessError, OSError) as retry_failure:
                 stderr = _stderr_text(retry_failure) or _stderr_text(failure)
+                detail = stderr[-500:] or str(retry_failure) or str(failure)
                 raise SystemExit(
-                    "The browser could not render the digest.\n%s" % stderr[-500:]
+                    "The browser could not render the digest.\n%s" % detail
                 )
 
     if not out.exists():

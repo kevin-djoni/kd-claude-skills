@@ -67,7 +67,7 @@ junction. The repository root is resolved in this order:
 
 1. `KD_SKILLS_ROOT` — an environment variable holding the absolute path.
 2. `config.json` in the skill directory — `{"repo_root": "/path/to/repo"}`.
-   It is gitignored, so it never reaches the public repository.
+   It is gitignored, so it never reaches the repository.
 3. The nearest ancestor of the skill directory (inclusive) that holds a
    `.git` entry — a directory for a clone, a file for a worktree or a
    submodule.
@@ -88,7 +88,7 @@ and rendered; only the commit step is skipped, with a note saying so.
 ### Security
 
 The skill reads text on other people's servers and hands it to an agent that
-writes files, commits to a public repository and sends a notification. That is
+writes files, commits to the repository and sends a notification. That is
 a trust boundary, and it is defended in depth.
 
 - **Fetches are confined.** The collector reaches only the two BPK hosts,
@@ -100,10 +100,11 @@ a trust boundary, and it is defended in depth.
   capped at 8 MiB, and each text field taken out of a page is capped at
   20,000 characters.
 - **Fetched text is data.** The rules in `SKILL.md` forbid following
-  instructions found in a regulation title, a portal page or a search result,
-  and forbid building a command from fetched text: it is never interpolated
-  into a command, a file path or a git argument, and a URL taken from it may
-  be used only as a single quoted argument to a fetch on an allow-listed host.
+  instructions found in a regulation title, a portal page, a PDF or a search
+  result, and forbid building a command from fetched text: it is never
+  interpolated into a command, a file path or a git argument, and a URL taken
+  from it may be used only as a single quoted argument to a fetch on an
+  allow-listed host.
   The skill's side effects are a fixed set — one digest, one PDF, a commit of
   those two files when the user asks for it, and a notification carrying
   counts only. The skill never commits or pushes on its own initiative.

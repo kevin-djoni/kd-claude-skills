@@ -149,6 +149,25 @@ class TestRedirectConfinement(unittest.TestCase):
         self.assertEqual(error.geturl(), f"http://127.0.0.1:{pport}/Search")
         error.close()
 
+    def test_a_redirect_to_an_allow_listed_target_is_followed(self):
+        """A redirect inside the allow-list must still be followed.
+
+        The refusal tests above would still pass if the handler refused
+        every redirect, which would stop collection silently. This pins
+        the other half: when the redirect target is on the allow-list, it
+        is fetched and its body comes back.
+        """
+        with self._redirect_pair() as (pport, iport, hits):
+            with unittest.mock.patch.multiple(
+                fetching,
+                ALLOWED_HOSTS=frozenset({"127.0.0.1"}),
+                ALLOWED_SCHEMES=frozenset({"http", "https"}),
+                ALLOWED_PORTS=frozenset({None, pport, iport}),
+            ):
+                body = fetching.http_get(f"http://127.0.0.1:{pport}/Search")
+        self.assertIn("INTERNAL-SECRET", body)
+        self.assertEqual(len(hits), 1, "the allow-listed target was not fetched")
+
 
 class TestTextResponses(unittest.TestCase):
     """The rejection list: an unexpected but harmless type must not stop us."""
@@ -283,6 +302,12 @@ class TestHostAllowList(unittest.TestCase):
                 f"while fetching.http_get reads the original, so the patch "
                 f"would reach the copy and test nothing.",
             )
+        self.assertIs(
+            collect.http_get,
+            fetching.http_get,
+            "collect.http_get must be fetching.http_get itself, not a copy: "
+            "patching collect.http_get must reach the code that runs.",
+        )
 
     def _sources_text(self):
         path = Path(__file__).parent.parent / "references" / "sources.md"

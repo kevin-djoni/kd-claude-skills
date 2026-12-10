@@ -46,7 +46,9 @@ def is_allowed_url(url: str) -> bool:
 
     The host is matched exactly, so a look-alike such as
     ``peraturan.bpk.go.id.evil.test`` is refused; a malformed port is
-    refused rather than guessed at.
+    refused rather than guessed at. A URL that carries userinfo - it
+    names the host after the "@" - is refused too, because the
+    credentials in it are not the BPK's.
     """
     try:
         parsed = urllib.parse.urlparse(url)
@@ -56,6 +58,12 @@ def is_allowed_url(url: str) -> bool:
     if parsed.scheme not in ALLOWED_SCHEMES:
         return False
     if port not in ALLOWED_PORTS:
+        return False
+    if parsed.username or parsed.password:
+        # A URL carrying userinfo names the host after the "@", so the
+        # allow-list would still match it - but the credentials are not
+        # the BPK's, and a URL that needs a password to be fetched has
+        # no business here.
         return False
     host = parsed.hostname
     return host is not None and host in ALLOWED_HOSTS

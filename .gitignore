@@ -1,3 +1,4 @@
 .superpowers/
 __pycache__/
 id-hr-regulation-tracker/state/
+.claude/
