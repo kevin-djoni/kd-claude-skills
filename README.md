@@ -54,12 +54,15 @@ cd id-hr-regulation-tracker
 
 `run.sh` writes the payload to `state/last-run.json` and prints a summary.
 Then invoke the skill — Claude triages the payload, writes
-`reports/YYYY-MM-DD.md`, renders the PDF beside it, and notifies you when
-something is material.
+`reports/YYYY-MM-DD.md` and the machine-readable `reports/YYYY-MM-DD.json`
+beside it, renders the PDF beside that, and notifies you when something is
+material.
 
-A monthly review can be scheduled to ask what changed since the last one. It
-is a Claude cron, not a background daemon: it fires only while Claude Code is
-running and idle.
+A monthly review can be scheduled to ask what changed since the last one. Two
+ways to schedule it: a Claude cron, which fires only while Claude Code is
+running and idle, or a systemd timer on a server that runs `claude -p` with
+this skill — that one does not need a Claude Code session open, and it fires
+whether or not anyone is logged in.
 
 ### Configuration
 
