@@ -53,10 +53,10 @@ cd id-hr-regulation-tracker
 ```
 
 `run.sh` writes the payload to `state/last-run.json` and prints a summary.
-Then invoke the skill — Claude triages the payload, writes
-`reports/YYYY-MM-DD.md` and the machine-readable `reports/YYYY-MM-DD.json`
-beside it, renders the PDF beside that, and notifies you when something is
-material.
+Then invoke the skill — Claude triages the payload, writes the digest to
+`$REGULATION_DIGEST_DIR` (`reports/` in the skill's folder when that is not
+set) as `YYYY-MM-DD.md` and the machine-readable `YYYY-MM-DD.json` beside it,
+renders the PDF beside that, and notifies you when something is material.
 
 A monthly review can be scheduled to ask what changed since the last one. Two
 ways to schedule it: a Claude cron, which fires only while Claude Code is
@@ -154,7 +154,9 @@ record. Rules found on a ministry portal but not yet indexed by BPK are
 labelled with the portal they came from.
 
 `references/sample-digest.md` is a full worked example with every band
-populated or explicitly empty. `reports/` holds the published digests.
+populated or explicitly empty. The digests themselves are not in this
+repository: they are written where the caller says, and the repository holds
+the skill.
 
 ### Layout
 
@@ -177,7 +179,7 @@ id-hr-regulation-tracker/
 │   ├── sources.md            # the source list, and how each one is read
 │   ├── sample-digest.md      # the format specimen
 │   └── sample-digest.pdf     # the specimen, rendered
-└── reports/                  # published digests, Markdown and PDF
+└── reports/                  # where a local run writes its digest
 ```
 
 ### Requirements
