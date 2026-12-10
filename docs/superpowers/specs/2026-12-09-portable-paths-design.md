@@ -27,7 +27,7 @@ Two portability bugs were confirmed on this machine:
 - `surf` is not installed here, so the tier-3 web sweep cannot run.
 
 **Security.** The skill fetches third-party web content and feeds it to an
-agent that then writes files, commits to a **public** git repository, and sends
+agent that then writes files, commits to a git repository, and sends
 a notification. That is a trust boundary, and it was undocumented. A review of
 the code, with the risky parts tested rather than assumed, is in §5.
 
@@ -185,7 +185,7 @@ voice:
   No abstracts, no titles, no URLs.
 - **The tier-3 sweep is untrusted by definition.** Its output is quoted in the
   unconfirmed signals section and nothing else. Its links are not followed.
-- **Read the digest before committing it.** The digest is published to a public
+- **Read the digest before committing it.** The digest is published to the
   repository. If an entry contains something that is not a regulation entry,
   do not commit it — report it instead.
 - **No new dependencies.** Standard library only. A skill that runs unattended
@@ -221,7 +221,7 @@ means a test demonstrated the property.
 |---|---|---|---|
 | 1 | The collector follows HTTP redirects to any host, so a compromised or TLS-intercepted response can steer it at an internal service; the response is then ingested as if it were regulation text | A10 SSRF / LLM02 | **Confirmed exploitable** → fixed by §4.3 |
 | 2 | `response.read()` has no size cap; a large or endless body is buffered whole | A04 Insecure Design / LLM10 | **Confirmed** → capped by §4.3 |
-| 3 | Untrusted third-party text — titles, abstracts, portal pages, and especially web-search results — enters the agent's context, and the same run commits to a public repository and notifies. Nothing said the text was data | LLM01 Prompt Injection / LLM06 Excessive Agency | **Confirmed gap** → closed by §4.5 |
+| 3 | Untrusted third-party text — titles, abstracts, portal pages, and especially web-search results — enters the agent's context, and the same run commits to a repository and notifies. Nothing said the text was data | LLM01 Prompt Injection / LLM06 Excessive Agency | **Confirmed gap** → closed by §4.5 |
 | 4 | Chrome is launched with `--no-sandbox`, and with the user's real profile | A05 Security Misconfiguration / LLM05 Improper Output Handling | **Confirmed** → fixed by §4.4 |
 | 5 | A browser binary is executed by name from `PATH` | A08 Integrity Failures | **Confirmed** → validated by §4.4 |
 | 6 | Untrusted text is parsed by several regexes with no length bound | A06 / LLM10 | **Tested, not exploitable** — the worst pattern ran 0.3 ms on 8 KB of hostile input. Capped anyway as defence in depth |
@@ -251,7 +251,7 @@ These are not fixed, and should not be read as fixed:
   trusted certificate — and not one who can.
 - **The `surf` CLI is third-party and outside this repository.** Its output is
   treated as untrusted, but its behaviour is not audited here.
-- **The published digests are public.** Regulation text from the government is
+- **The digest's content is public.** Regulation text from the government is
   published, and it is not expected to be sensitive. If a future tier ever
   fetched something that was, the publication rule would need to change first.
 

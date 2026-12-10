@@ -59,11 +59,14 @@ def is_allowed_url(url: str) -> bool:
         return False
     if port not in ALLOWED_PORTS:
         return False
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None:
         # A URL carrying userinfo names the host after the "@", so the
         # allow-list would still match it - but the credentials are not
         # the BPK's, and a URL that needs a password to be fetched has
-        # no business here.
+        # no business here.  The test is `is not None` rather than
+        # truthiness: an empty userinfo (`https://@host/`) parses to an
+        # empty string, which is falsy but still a URL that carries
+        # userinfo, and it is not a URL anyone means to fetch.
         return False
     host = parsed.hostname
     return host is not None and host in ALLOWED_HOSTS

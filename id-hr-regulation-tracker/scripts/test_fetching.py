@@ -46,6 +46,27 @@ class TestAllowedUrls(unittest.TestCase):
     def test_a_malformed_port_is_refused(self):
         self.assertFalse(fetching.is_allowed_url("https://peraturan.bpk.go.id:not-a-port/Search"))
 
+    def test_a_url_carrying_credentials_is_refused(self):
+        """The host is still the BPK's, but the credentials are not.
+
+        `https://user:pass@peraturan.bpk.go.id/` parses with the
+        allow-listed host, so a check that only looked at the hostname
+        would let it through.  It is safe today only because the
+        credentials are not the BPK's and the request would fail - safety
+        by accident, not by the allow-list.
+        """
+        self.assertFalse(
+            fetching.is_allowed_url("https://user:pass@peraturan.bpk.go.id/Search")
+        )
+
+    def test_a_url_carrying_an_empty_userinfo_is_refused(self):
+        """Empty userinfo parses to an empty string, which is falsy.
+
+        A truthiness check would let this through; the rule is "a URL
+        that carries userinfo", and this one does.
+        """
+        self.assertFalse(fetching.is_allowed_url("https://@peraturan.bpk.go.id/Search"))
+
 
 class TestUserAgent(unittest.TestCase):
     def test_the_user_agent_names_the_real_platform(self):
