@@ -68,18 +68,22 @@ junction. The repository root is resolved in this order:
 1. `KD_SKILLS_ROOT` — an environment variable holding the absolute path.
 2. `config.json` in the skill directory — `{"repo_root": "/path/to/repo"}`.
    It is gitignored, so it never reaches the public repository.
-3. The nearest ancestor of the skill directory that holds a `.git` entry — a
-   directory for a clone, a file for a worktree or a submodule.
-4. The nearest ancestor of the current working directory that holds one.
+3. The nearest ancestor of the skill directory (inclusive) that holds a
+   `.git` entry — a directory for a clone, a file for a worktree or a
+   submodule.
+4. The nearest ancestor of the current working directory (inclusive) that
+   holds one.
 5. Nothing found — the skill is not in a repository on this device.
+
+Run it from the skill directory:
 
 ```bash
 python3 scripts/paths.py repo-root
 ```
 
-prints the resolved path, and exits 1 with `no repository found` when there is
-none. With no repository, the digest is still collected, written and rendered;
-only the commit step is skipped, with a note saying so.
+The command prints the resolved path, and exits 1 with `no repository found`
+when there is none. With no repository, the digest is still collected, written
+and rendered; only the commit step is skipped, with a note saying so.
 
 ### Security
 
@@ -87,12 +91,14 @@ The skill reads text on other people's servers and hands it to an agent that
 writes files, commits to a public repository and sends a notification. That is
 a trust boundary, and it is defended in depth.
 
-- **Every fetch is confined.** The collector reaches only the two BPK hosts,
+- **Fetches are confined.** The collector reaches only the two BPK hosts,
   `peraturan.bpk.go.id` and `www.peraturan.bpk.go.id`, and refuses a redirect
   to any other host — a compromised response cannot steer it at an internal
   service. The hosts this skill may fetch are the closed enumeration at the
-  top of `references/sources.md`. Responses are capped at 8 MiB, and each text
-  field taken out of a page is capped at 20,000 characters.
+  top of `references/sources.md`; the agent's own fetches are bound by that
+  enumeration and by the rules in `SKILL.md`, not by code. Responses are
+  capped at 8 MiB, and each text field taken out of a page is capped at
+  20,000 characters.
 - **Fetched text is data.** The rules in `SKILL.md` forbid following
   instructions found in a regulation title, a portal page or a search result,
   and forbid building a command from fetched text: it is never interpolated
@@ -101,9 +107,12 @@ a trust boundary, and it is defended in depth.
   The skill's side effects are a fixed set — one digest, one PDF, a commit of
   those two files when the user asks for it, and a notification carrying
   counts only. The skill never commits or pushes on its own initiative.
-- **The renderer is isolated.** The browser runs headless with its sandbox on
-  and its own throwaway profile, with extensions and background networking
-  disabled. The digest text is HTML-escaped on the way in.
+- **The browser runs in a throwaway profile.** The render uses headless mode,
+  with the sandbox on and extensions and background networking disabled, and
+  it never opens the user's real browser profile. One exception: a render
+  that fails is retried once without the sandbox — same settings, a fresh
+  profile — before the renderer gives up. The digest text is HTML-escaped on
+  the way in.
 - **No dependencies.** Standard library only, so there is no supply chain to
   pull in. TLS verification is left on, and the collector reads no
   credentials.
@@ -111,9 +120,10 @@ a trust boundary, and it is defended in depth.
 What is not covered: a sufficiently persuasive prompt injection can still
 influence the agent — the rules above bound what it can reach rather than
 making that impossible; the government site itself is trusted; a
-TLS-intercepting proxy defeats certificate verification; and the `surf` CLI
-used by the tier-3 sweep is third-party and outside this repository. The full
-threat model is in
+TLS-intercepting proxy defeats certificate verification; the `surf` CLI
+used by the tier-3 sweep is third-party and outside this repository; and a
+failed render is retried without the browser's sandbox, so the PDF is not
+always produced by a sandboxed process. The full threat model is in
 `docs/superpowers/specs/2026-12-09-portable-paths-design.md`.
 
 ### What a digest looks like
@@ -150,7 +160,7 @@ id-hr-regulation-tracker/
 │   ├── collect.py            # the deterministic collector
 │   ├── fetching.py           # the fetch boundary: allow-list, opener, http_get
 │   ├── paths.py              # resolves the repository root
-│   ├── render_pdf.py         # Markdown -> PDF, via headless Chrome or Edge
+│   ├── render_pdf.py         # Markdown -> PDF, via a headless Chromium-family browser
 │   ├── fixtures/             # saved BPK pages, so the tests need no network
 │   ├── test_collect.py
 │   ├── test_fetching.py
@@ -159,7 +169,8 @@ id-hr-regulation-tracker/
 ├── references/
 │   ├── scope.md              # taxonomy, materiality rubric, subject filter
 │   ├── sources.md            # the source list, and how each one is read
-│   └── sample-digest.md      # the format specimen
+│   ├── sample-digest.md      # the format specimen
+│   └── sample-digest.pdf     # the specimen, rendered
 └── reports/                  # published digests, Markdown and PDF
 ```
 
@@ -175,9 +186,10 @@ id-hr-regulation-tracker/
 
 ### Tests
 
-The suite is offline — no network, no browser — and covers the collector's
-parsing, the scope and window filters, the path resolution, the fetch
-boundary, and the PDF rendering:
+The suite is offline — it needs no internet access and launches no browser,
+though a browser must be installed on the machine that runs it — and covers
+the collector's parsing, the scope and window filters, the path resolution,
+the fetch boundary, and the PDF rendering:
 
 ```bash
 python3 -m unittest discover -s id-hr-regulation-tracker/scripts -p "test_*.py"
