@@ -769,25 +769,28 @@ from collect import MAX_ERRORS_REPORTED, main  # noqa: E402
 
 
 class TestReportWindow(unittest.TestCase):
-    """A regulation is reported when it takes effect between one month
+    """A regulation is reported when it takes effect between three months
     before and six months after the run date."""
 
-    def test_the_window_spans_one_month_back_to_six_months_ahead(self):
+    def test_the_window_spans_three_months_back_to_six_months_ahead(self):
         start, end = report_window(date(2026, 12, 9))
-        self.assertEqual(start, date(2026, 11, 1))
+        self.assertEqual(start, date(2026, 9, 1))
         self.assertEqual(end, date(2027, 6, 30))
 
     def test_a_rule_is_placed_by_its_effective_date(self):
         start, end = report_window(date(2026, 12, 9))
         self.assertTrue(in_report_window("2026-12-17", None, start, end))
         self.assertTrue(in_report_window("2027-06-30", None, start, end))
-        self.assertFalse(in_report_window("2026-10-28", None, start, end))
+        # a law that came into force before the window is still reported: it
+        # binds, and the reader has to see it
+        self.assertTrue(in_report_window("2026-10-28", None, start, end))
+        self.assertFalse(in_report_window("2026-08-31", None, start, end))
         self.assertFalse(in_report_window("2027-07-01", None, start, end))
 
     def test_a_rule_with_no_effective_date_is_placed_by_its_promulgation_date(self):
         start, end = report_window(date(2026, 12, 9))
         self.assertTrue(in_report_window(None, "2026-11-20", start, end))
-        self.assertFalse(in_report_window(None, "2026-09-21", start, end))
+        self.assertFalse(in_report_window(None, "2026-08-21", start, end))
 
     def test_an_undated_rule_is_never_excluded(self):
         start, end = report_window(date(2026, 12, 9))

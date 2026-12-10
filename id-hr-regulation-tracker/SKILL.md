@@ -102,7 +102,7 @@ which source failed and why. Never present "the source was down" as "no new
 regulations".
 
 **The reporting window.** The collector reports only regulations that take
-effect between one month before and six months after the run date - the
+effect between three months before and six months after the run date - the
 months either side of the current one. The payload carries the window it
 used in `stats.window_start` and `stats.window_end`, and how many
 regulations it left out in `stats.excluded_by_window`. A regulation outside
@@ -125,7 +125,10 @@ For every entry in `new` and `due_soon`:
    social security, and those about the state's own employees; see
    `references/scope.md` for the subject filter.
 3. Assign a materiality verdict using the rubric in `references/scope.md`.
-4. Write the summary twice: 2-3 lines of English for the English section, and
+4. Record what changes, as deltas: for a material rule, each number the
+   product computes that moves - the label it is known by, the value before
+   and the value after. The rubric is in `references/scope.md`.
+5. Write the summary twice: 2-3 lines of English for the English section, and
    2-3 baris of Bahasa Indonesia for the Bahasa Indonesia section. The two
    carry the same facts - not a literal translation of each other.
 
@@ -398,7 +401,59 @@ state the run date and that the sources were reachable.
 
 1. Write the full digest to `reports/YYYY-MM-DD.md` (English section
    first, then the Bahasa Indonesia section). Create `reports/` if needed.
-2. Render the PDF beside it, so the digest can be read without a Markdown
+2. Write the machine-readable form of the same digest to
+   `reports/YYYY-MM-DD.json`, beside the Markdown. The PMO dashboard reads
+   this file, so it carries the same entries in the same order with the
+   fields the table shows:
+
+   ```json
+   {
+     "run_date": "2026-12-10",
+     "window_start": "2026-11-01",
+     "window_end": "2027-06-30",
+     "sources_ok": true,
+     "error_count": 0,
+     "errors": [],
+     "entries": [
+       {
+         "bpk_id": "360782",
+         "instrument": "Peraturan Menteri Ketenagakerjaan",
+         "number": "17",
+         "year": "2026",
+         "title": "Pencabutan Peraturan Menteri Ketenagakerjaan Nomor 4 Tahun 2023 ...",
+         "url": "https://peraturan.bpk.go.id/Details/360782/...",
+         "status_reg": "Mencabut",
+         "status": "berlaku",
+         "effective_date": "2026-11-17",
+         "domain": "Core HR",
+         "materiality": "MATERIAL",
+         "summary_en": "...",
+         "summary_id": "...",
+         "impact": "...",
+         "deltas": [
+           { "label": "Wage subsidy amount", "from": "Rp900,000.00", "to": "Rp600,000.00" }
+         ]
+       }
+     ]
+   }
+   ```
+
+   The entry fields are the payload's own, plus the triage's: `domain` is
+   the taxonomy tag, `materiality` is `MATERIAL` or `INFORMATIONAL`, and
+   `status_reg` is BPK's own flag - `Mencabut`, `Mengubah` or empty. The
+   dashboard reads that flag to say whether the rule is added, changed or
+   removed, so it must be copied verbatim and never translated.
+
+   `sources_ok` is false when a source could not be read, and `errors`
+   then says which and why. The dashboard shows that failure - it must
+   never read as "no new regulations".
+
+   Check the file before committing it:
+
+   ```bash
+   python3 scripts/validate_digest.py reports/YYYY-MM-DD.json
+   ```
+3. Render the PDF beside it, so the digest can be read without a Markdown
    viewer:
 
    ```bash
@@ -408,7 +463,7 @@ state the run date and that the sources were reachable.
    The renderer uses whichever of Chrome, Edge, Chromium or Brave is
    installed - there is nothing to install and no LaTeX. If none is found
    it says so and the `.md` still stands on its own.
-3. Commit the report so the digest history lives in the repository - **but
+4. Commit the report so the digest history lives in the repository - **but
    only when the user asks for it.** Do not commit or push on your own
    initiative. Resolve the repository root in the same shell as the commit:
 
@@ -431,11 +486,11 @@ state the run date and that the sources were reachable.
 
    ```bash
    [ -f "$(pwd)/reports/YYYY-MM-DD.md" ] || { echo "report not found; not committing" >&2; exit 1; }
-   git -C "$REPO_ROOT" add -- "$(pwd)/reports/YYYY-MM-DD.md" "$(pwd)/reports/YYYY-MM-DD.pdf"
+   git -C "$REPO_ROOT" add -- "$(pwd)/reports/YYYY-MM-DD.md" "$(pwd)/reports/YYYY-MM-DD.json" "$(pwd)/reports/YYYY-MM-DD.pdf"
    git -C "$REPO_ROOT" commit -m "docs(regulation-tracker): digest YYYY-MM-DD"
    ```
 
-   The check above is a precondition, not a warning: the two report paths
+   The check above is a precondition, not a warning: the report paths
    are absolute and built from the skill directory - `$(pwd)` is the skill
    directory, because the commands run from it - and a missing report fails
    loudly instead of letting `git add` match no pathspec and stage nothing.
@@ -445,8 +500,8 @@ state the run date and that the sources were reachable.
    of the skill that lives elsewhere inside the repository.
 
    If the PDF was not produced - the renderer says so when it finds no
-   browser at all - add the `.md` on its own: `git add` fails when one of
-   its pathspecs matches no file.
+   browser at all - add the `.md` and the `.json` on their own: `git add`
+   fails when one of its pathspecs matches no file.
 
    The repository is the audit trail of what was tracked and when. Without
    the commit the working tree stays dirty and the history is lost on the

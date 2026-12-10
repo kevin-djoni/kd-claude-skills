@@ -35,10 +35,12 @@ resources, time and attendance, or social security are reported: customs,
 transport tariffs, village funds and rules about the state's own employees are
 dropped by a subject filter in the collector.
 
-A rule is reported when it takes effect between one month before and six
+A rule is reported when it takes effect between three months before and six
 months after the run date. A rule outside that window is recorded but held
 back, and is reported when it enters it — so a rule is reported once, when it
-starts to matter.
+starts to matter. The back edge is three months because a law that has already
+come into force still binds: the reader has to see it, not only the rules that
+are about to take effect.
 
 ### Running it
 

@@ -35,14 +35,19 @@ MAX_ERRORS_REPORTED = 20
 COUNTDOWN_WINDOWS = (180, 90, 30, 7)
 
 # The reporting window. A regulation is reported when it takes effect between
-# one month before and six months after the run date: recent enough to act
+# three months before and six months after the run date: recent enough to act
 # on, close enough to plan for. A rule outside the window is remembered but
 # not offered, so it is reported when it enters the window.
+#
+# The back edge is three months, not one, because a law that has already come
+# into force still binds - the reader has to see it, not only the rules that
+# are about to take effect. With a shorter back edge a law published just
+# before it would fall behind the window and never be reported at all.
 #
 # The countdown ladder reaches 180 days so that it tiles the reporting
 # window: the widest band covers the rules that take effect three to six
 # months out, the far end of the window.
-WINDOW_BACK_MONTHS = 1
+WINDOW_BACK_MONTHS = 3
 WINDOW_FORWARD_MONTHS = 6
 
 # BPK's own subject categories. The tracker reports only regulations that
@@ -141,6 +146,7 @@ class FetchError:
 # --------------------------------------------------------------------------
 
 JENIS_QUERIES = (
+    (8, None),     # Undang-undang (UU)
     (105, None),   # Peraturan Menteri Ketenagakerjaan
     (217, None),   # Keputusan Menteri Ketenagakerjaan
     (42, None),    # Peraturan Menteri Keuangan
@@ -699,11 +705,15 @@ def derive_status(effective_date: str | None, today: date) -> str:
 
 
 def diff(results: list[Reg], state: dict, today: date):
-    """Split results into (not yet offered, due soon). Pure - does not mutate state.
+    """Split results into (not yet offered, due soon). Does not mutate state.
 
     "Not yet offered" is not the same as "not yet seen": a rule that fell
     outside the reporting window is remembered but never offered, so it is
     still reported once it enters the window.
+
+    A rule the state already knows keeps its dates: the detail page is read
+    only for a rule the collector has not seen, so a rule that was held back
+    by the window would otherwise reach the digest with no date at all.
     """
     seen = state.get("seen", {})
     new_items = []
@@ -713,6 +723,10 @@ def diff(results: list[Reg], state: dict, today: date):
         # only if it was held back by the reporting window. A rule in a state
         # written before the window existed counts as reported.
         if meta is None or not meta.get("offered", True):
+            if not reg.effective_date and meta:
+                reg.effective_date = meta.get("effective_date")
+                reg.promulgated_date = reg.promulgated_date or meta.get("promulgated_date")
+                reg.enacted_date = reg.enacted_date or meta.get("enacted_date")
             new_items.append(reg)
 
     effective: dict[str, str | None] = {
@@ -792,6 +806,10 @@ def apply_state(
         )
         if reg.effective_date:
             meta["effective_date"] = reg.effective_date
+        if reg.promulgated_date:
+            meta["promulgated_date"] = reg.promulgated_date
+        if reg.enacted_date:
+            meta["enacted_date"] = reg.enacted_date
         # The stored status is the derived one; the list page's relative prose
         # ("Berlaku mulai 3 bulan yang lalu") means nothing once read back.
         meta["status"] = derive_status(meta.get("effective_date"), today)

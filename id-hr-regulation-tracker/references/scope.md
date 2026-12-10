@@ -133,3 +133,31 @@ Informational examples:
 
 The search page's status text is relative ("Berlaku mulai 3 bulan yang lalu")
 and cannot be compared against a date.
+
+## 3. What changes - the deltas
+
+A delta is one number the product computes that moves: the label it is known
+by, the value before, the value after. The PMO dashboard reads the deltas
+instead of prose, so a reader sees *which figure* moved without reading a
+paragraph.
+
+| Field | What it holds |
+|---|---|
+| `label` | What the product calls it - "Wage subsidy amount", not "Pasal 6 ayat (1)" |
+| `from` | The value before, as the rule states it |
+| `to` | The value after, as the rule states it |
+
+Rules for writing them:
+
+- One delta per number. A rule that moves four figures has four deltas.
+- Keep the unit in the value: `Rp600,000.00`, `6%`, `Rp3,500,000.00`,
+  `01/07/2027`. The unit is what makes the number readable.
+- A value that did not exist before is `from` of `—`; a value that is gone
+  is `to` of `—`.
+- A deadline that moves is a delta like any other: `from` the old date,
+  `to` the new one.
+- A rule that is material but moves no number - a new eligibility screen, a
+  new register to keep - has no deltas. The impact text carries it.
+
+The deltas are recorded in English. The label names what the product calls
+the figure, and the product's own vocabulary is English.
